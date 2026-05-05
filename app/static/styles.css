@@ -366,6 +366,12 @@ tbody tr.active {
     color: var(--danger);
 }
 
+.chip.priority {
+    color: #fde68a;
+    background: rgba(251, 191, 36, 0.11);
+    border-color: rgba(251, 191, 36, 0.22);
+}
+
 .chip.neutral {
     color: var(--muted);
     background: rgba(145, 164, 197, 0.1);

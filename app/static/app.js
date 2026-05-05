@@ -65,6 +65,20 @@ function formatSigned(value, digits = 2) {
   return `${number >= 0 ? "+" : ""}${number.toFixed(digits)}`;
 }
 
+function formatHoursToClose(hours) {
+  if (hours === null || hours === undefined || !Number.isFinite(Number(hours))) {
+    return "Unknown";
+  }
+  const numericHours = Math.max(0, Number(hours));
+  if (numericHours < 1) {
+    return `${Math.round(numericHours * 60)}m`;
+  }
+  if (numericHours < 72) {
+    return `${numericHours.toFixed(1)}h`;
+  }
+  return `${Math.round(numericHours / 24)}d`;
+}
+
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => {
     const replacements = {
@@ -203,12 +217,16 @@ function renderWatchlist(snapshot) {
           <td>${formatPercentFromUnit(market.modelYes)}</td>
           <td><span class="chip ${edgeClass}">${formatSigned(market.edgeYesCents)}c</span></td>
           <td>${market.spreadCents.toFixed(1)}c</td>
+          <td>
+            <span class="chip priority">${escapeHtml(market.resolutionBucket || "unknown")}</span>
+            <div class="market-meta">${escapeHtml(formatHoursToClose(market.hoursToClose))}</div>
+          </td>
           <td><span class="chip live">${escapeHtml(market.status)}</span></td>
         </tr>
       `;
     })
     .join("");
-  el.watchlistBody.innerHTML = rows || `<tr><td colspan="7">No markets loaded.</td></tr>`;
+  el.watchlistBody.innerHTML = rows || `<tr><td colspan="8">No markets loaded.</td></tr>`;
 }
 
 function renderFocusMarket(snapshot) {
@@ -242,6 +260,7 @@ function renderFocusMarket(snapshot) {
       <div class="mini-stat"><span>Edge</span><strong class="${market.edgeYesCents >= 0 ? "positive" : "negative"}">${formatSigned(market.edgeYesCents)}c</strong></div>
       <div class="mini-stat"><span>Spread</span><strong>${market.spreadCents.toFixed(1)}c</strong></div>
       <div class="mini-stat"><span>Momentum</span><strong>${formatSigned(market.momentum)}</strong></div>
+      <div class="mini-stat"><span>Resolve</span><strong>${escapeHtml(market.resolutionBucket || "unknown")} · ${escapeHtml(formatHoursToClose(market.hoursToClose))}</strong></div>
       <div class="mini-stat"><span>Liquidity</span><strong>${market.liquidity}</strong></div>
       <div class="mini-stat"><span>Volume</span><strong>${market.volume}</strong></div>
       <div class="mini-stat"><span>Market Note</span><strong>${escapeHtml(market.notes)}</strong></div>

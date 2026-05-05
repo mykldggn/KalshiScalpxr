@@ -8,7 +8,7 @@ import random
 import threading
 import time
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -45,6 +45,55 @@ def _format_close_label(close_time: str | None, status: str) -> str:
     if close_dt is None:
         return status.upper()
     return f"Closes {close_dt.strftime('%b %d %I:%M %p UTC')}"
+
+
+def _hours_until_close(close_time: str | None, now: datetime | None = None) -> float | None:
+    close_dt = _parse_iso(close_time)
+    if close_dt is None:
+        return None
+    current = now or datetime.now(timezone.utc)
+    return max(0.0, (close_dt - current).total_seconds() / 3600)
+
+
+def _resolution_bucket(hours_to_close: float | None) -> str:
+    if hours_to_close is None:
+        return "unknown"
+    if hours_to_close <= 6:
+        return "0-6h"
+    if hours_to_close <= 24:
+        return "6-24h"
+    if hours_to_close <= 48:
+        return "24-48h"
+    if hours_to_close <= 168:
+        return "2-7d"
+    return ">7d"
+
+
+def _resolution_urgency_score(hours_to_close: float | None) -> float:
+    if hours_to_close is None:
+        return 0.0
+    if hours_to_close <= 6:
+        return 130.0
+    if hours_to_close <= 24:
+        return 125.0
+    if hours_to_close <= 48:
+        return 115.0
+    if hours_to_close <= 168:
+        return 60.0
+    return 10.0
+
+
+def _market_priority_score(
+    hours_to_close: float | None,
+    volume: int,
+    liquidity: int,
+    spread: float,
+) -> float:
+    urgency = _resolution_urgency_score(hours_to_close)
+    volume_score = min(25.0, max(0.0, volume / 1000))
+    liquidity_score = min(20.0, max(0.0, liquidity / 500))
+    spread_score = max(0.0, 20.0 - (spread * 100))
+    return round(urgency + volume_score + liquidity_score + spread_score, 2)
 
 
 def _league_from_text(*parts: str) -> str:
@@ -262,6 +311,7 @@ class KalshiPaperAdapter(VenueAdapter):
         self.public_base_url = os.getenv("KALSHI_PUBLIC_BASE_URL", "https://api.elections.kalshi.com").rstrip("/")
         self.refresh_interval_seconds = max(10, int(os.getenv("KALSHI_REFRESH_SECONDS", "30")))
         self.market_limit = max(8, min(120, int(os.getenv("KALSHI_OPEN_MARKET_LIMIT", "36"))))
+        self.event_page_limit = max(1, min(12, int(os.getenv("KALSHI_EVENT_PAGE_LIMIT", "8"))))
         self.ws_enabled = os.getenv("KALSHI_ENABLE_WS", "true").lower() not in {"0", "false", "no"}
         self.ws_client = KalshiTickerSocketClient(
             api_key_id=os.getenv("KALSHI_API_KEY_ID", ""),
@@ -388,9 +438,8 @@ class KalshiPaperAdapter(VenueAdapter):
         self.last_sync_mode = "sync_pending"
         if self.ws_enabled and self.ws_client.enabled:
             self.ws_client.start()
-        return {
-            item["ticker"]: self._build_synthetic_market(item) for item in self.market_specs
-        }
+        synthetic_markets = [self._build_synthetic_market(item) for item in self.market_specs]
+        return self._rank_markets(synthetic_markets)
 
     def step(self, markets: dict[str, Market]) -> dict[str, Market]:
         maybe_live = self._maybe_refresh_live_markets(markets)
@@ -422,6 +471,9 @@ class KalshiPaperAdapter(VenueAdapter):
         half_spread = self._half_spread(item["volatility"], item["liquidity"])
         bid = clamp(fair_yes - half_spread, 0.01, 0.98)
         ask = clamp(fair_yes + half_spread, bid + 0.01, 0.99)
+        hours_to_close = max(0.0, item["clock_seconds"] / 3600)
+        close_time = (datetime.now(timezone.utc) + timedelta(hours=hours_to_close)).isoformat()
+        volume = 210 + self.random.randint(0, 220)
         return Market(
             exchange=self.label,
             ticker=item["ticker"],
@@ -440,11 +492,15 @@ class KalshiPaperAdapter(VenueAdapter):
             last_yes=round((bid + ask) / 2, 4),
             volatility=item["volatility"],
             liquidity=item["liquidity"],
-            volume=210 + self.random.randint(0, 220),
+            volume=volume,
             edge_yes=clamp(item["bias"], -0.08, 0.08),
             momentum=0.0,
             regime=item["regime"],
             notes=item["notes"],
+            close_time=close_time,
+            hours_to_close=hours_to_close,
+            resolution_bucket=_resolution_bucket(hours_to_close),
+            priority_score=_market_priority_score(hours_to_close, volume, item["liquidity"], ask - bid),
         )
 
     def _step_synthetic(self, markets: dict[str, Market]) -> None:
@@ -491,6 +547,15 @@ class KalshiPaperAdapter(VenueAdapter):
             market.volume += self.random.randint(1, 8)
             spec["clock_seconds"] = max(0, spec["clock_seconds"] - self.random.randint(12, 28))
             market.clock = self._clock_label(spec["period"], spec["clock_seconds"])
+            market.hours_to_close = max(0.0, spec["clock_seconds"] / 3600)
+            market.close_time = (datetime.now(timezone.utc) + timedelta(hours=market.hours_to_close)).isoformat()
+            market.resolution_bucket = _resolution_bucket(market.hours_to_close)
+            market.priority_score = _market_priority_score(
+                market.hours_to_close,
+                market.volume,
+                market.liquidity,
+                market.ask_yes - market.bid_yes,
+            )
             market.updated_at = now_iso()
 
     def _maybe_refresh_live_markets(self, markets: dict[str, Market]) -> dict[str, Market] | None:
@@ -542,6 +607,14 @@ class KalshiPaperAdapter(VenueAdapter):
             market.momentum = round((market.last_yes - market.fair_yes) * 100, 2)
             market.volume = _to_int(update.get("volume_fp"), market.volume)
             market.liquidity = _to_int(update.get("dollar_open_interest"), market.liquidity)
+            market.hours_to_close = _hours_until_close(market.close_time)
+            market.resolution_bucket = _resolution_bucket(market.hours_to_close)
+            market.priority_score = _market_priority_score(
+                market.hours_to_close,
+                market.volume,
+                market.liquidity,
+                market.ask_yes - market.bid_yes,
+            )
             market.updated_at = str(update.get("time") or now_iso())
             market.regime = "Live ticker stream"
             market.notes = "Authenticated Kalshi ticker updates are active."
@@ -553,7 +626,7 @@ class KalshiPaperAdapter(VenueAdapter):
         all_events: list[dict[str, Any]] = []
         pages = 0
         sports_market_count = 0
-        target_sports_markets = max(self.market_limit * 2, 40)
+        target_sports_markets = max(self.market_limit * 4, 120)
         while True:
             params = {
                 "status": "open",
@@ -574,9 +647,22 @@ class KalshiPaperAdapter(VenueAdapter):
                 if str(event.get("category", "")).lower() == "sports"
             )
             cursor = payload.get("cursor") or ""
-            if not cursor or pages >= 4 or sports_market_count >= target_sports_markets:
+            if not cursor or pages >= self.event_page_limit or sports_market_count >= target_sports_markets:
                 break
         return all_events
+
+    def _rank_markets(self, markets: list[Market]) -> dict[str, Market]:
+        ranked = sorted(
+            markets,
+            key=lambda market: (
+                market.priority_score,
+                -(market.hours_to_close if market.hours_to_close is not None else 10_000),
+                market.volume,
+                market.liquidity,
+            ),
+            reverse=True,
+        )
+        return {market.ticker: market for market in ranked[: self.market_limit]}
 
     def _normalize_open_events(
         self,
@@ -594,23 +680,15 @@ class KalshiPaperAdapter(VenueAdapter):
                 if str(market.get("status", "")).lower() not in {"open", "paused", "active"}:
                     continue
                 flattened.append((event, market))
-        flattened.sort(
-            key=lambda pair: (
-                _to_float(pair[1].get("volume_fp")),
-                _to_float(pair[1].get("liquidity_dollars")),
-                _to_float(pair[1].get("open_interest_fp")),
-            ),
-            reverse=True,
-        )
-        normalized: dict[str, Market] = {}
-        for event, market in flattened[: self.market_limit]:
+        normalized_markets: list[Market] = []
+        for event, market in flattened:
             normalized_market = self._normalize_market(
                 event,
                 market,
                 previous_markets.get(str(market.get("ticker"))),
             )
-            normalized[normalized_market.ticker] = normalized_market
-        return normalized
+            normalized_markets.append(normalized_market)
+        return self._rank_markets(normalized_markets)
 
     def _normalize_market(
         self,
@@ -660,11 +738,15 @@ class KalshiPaperAdapter(VenueAdapter):
         volume = _to_int(market.get("volume_fp"))
         liquidity = _to_int(market.get("liquidity_dollars"))
         spread = ask_yes - bid_yes
+        hours_to_close = _hours_until_close(close_time)
+        resolution_bucket = _resolution_bucket(hours_to_close)
+        priority_score = _market_priority_score(hours_to_close, volume, liquidity, spread)
         volatility = clamp(abs(last_yes - previous_last) + spread * 0.5, 0.005, 0.12)
         note_bits = [
             "Public Kalshi open market feed.",
             f"Event: {event_title}." if event_title else "",
             f"Outcome: {market_subtitle}." if market_subtitle else "",
+            f"Resolution bucket: {resolution_bucket}." if resolution_bucket != "unknown" else "",
         ]
         normalized_status = "LIVE" if status in {"OPEN", "ACTIVE"} else status
         return Market(
@@ -690,6 +772,10 @@ class KalshiPaperAdapter(VenueAdapter):
             momentum=momentum,
             regime="Live public market",
             notes=" ".join(bit for bit in note_bits if bit).strip(),
+            close_time=close_time,
+            hours_to_close=hours_to_close,
+            resolution_bucket=resolution_bucket,
+            priority_score=priority_score,
             updated_at=str(market.get("updated_time") or now_iso()),
         )
 

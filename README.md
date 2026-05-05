@@ -14,6 +14,7 @@ The goal is to let you iterate on market selection, execution logic, and risk co
 ## Feature Highlights
 
 - **Present market discovery:** pulls current open Kalshi markets from the public REST API
+- **Near-term priority:** ranks markets resolving in the next 0-48 hours above long-dated contracts, while still accounting for spread, liquidity, and volume
 - **Paper execution lane:** strategy and manual orders stay simulated even when market data is live
 - **Manual refresh:** force a market refresh from the watchlist header when you want a new open-contract sweep
 - **Signal and risk monitor:** shows the current strategy signal, cooldown, target progress, and risk-limit usage
@@ -46,6 +47,7 @@ That keeps the first version useful and safe while preserving the architecture n
 ## What it does
 
 - Polls current open Kalshi markets through the public REST API and streams the normalized watchlist through a FastAPI backend and WebSocket channel
+- Prioritizes the live watchlist by resolution window so 24-48 hour markets surface ahead of long-dated, high-volume contracts
 - Optionally upgrades to authenticated Kalshi ticker WebSocket updates when API credentials are configured
 - Normalizes YES / NO order logic so the system can support multi-venue comparison later
 - Runs a simple paper scalping loop with configurable:
@@ -171,6 +173,7 @@ Optional knobs:
 export KALSHI_USE_DEMO="false"
 export KALSHI_REFRESH_SECONDS="30"
 export KALSHI_OPEN_MARKET_LIMIT="36"
+export KALSHI_EVENT_PAGE_LIMIT="8"
 ```
 
 Without those credentials, the workstation still works using public REST polling plus the manual `Refresh Markets` button.
@@ -195,6 +198,7 @@ KALSHI_ENABLE_WS=true
 KALSHI_USE_DEMO=false
 KALSHI_REFRESH_SECONDS=30
 KALSHI_OPEN_MARKET_LIMIT=36
+KALSHI_EVENT_PAGE_LIMIT=8
 ```
 
 ### Where the credentials come from

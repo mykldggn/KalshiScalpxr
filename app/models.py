@@ -63,6 +63,10 @@ class Market:
     momentum: float
     regime: str
     notes: str
+    close_time: str = ""
+    hours_to_close: Optional[float] = None
+    resolution_bucket: str = "unknown"
+    priority_score: float = 0.0
     updated_at: str = field(default_factory=now_iso)
 
     def to_dict(self) -> dict:
@@ -95,6 +99,10 @@ class Market:
             "volume": self.volume,
             "regime": self.regime,
             "notes": self.notes,
+            "closeTime": self.close_time,
+            "hoursToClose": None if self.hours_to_close is None else round(self.hours_to_close, 2),
+            "resolutionBucket": self.resolution_bucket,
+            "priorityScore": round(self.priority_score, 2),
             "updatedAt": self.updated_at,
         }
 
