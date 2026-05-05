@@ -53,6 +53,12 @@ class OrderPayload(BaseModel):
     postOnly: bool = False
 
 
+def _payload_dict(payload: BaseModel) -> dict:
+    if hasattr(payload, "model_dump"):
+        return payload.model_dump()
+    return payload.dict()
+
+
 async def _engine_loop() -> None:
     while True:
         state = engine.tick()
@@ -117,18 +123,18 @@ def set_mode(payload: ModePayload) -> dict:
 
 @app.post("/api/strategy")
 def update_strategy(payload: StrategyPayload) -> dict:
-    return engine.update_strategy(payload.model_dump())
+    return engine.update_strategy(_payload_dict(payload))
 
 
 @app.post("/api/risk")
 def update_risk(payload: RiskPayload) -> dict:
-    return engine.update_risk(payload.model_dump())
+    return engine.update_risk(_payload_dict(payload))
 
 
 @app.post("/api/order")
 def place_order(payload: OrderPayload) -> dict:
     try:
-        return engine.place_order(payload.model_dump())
+        return engine.place_order(_payload_dict(payload))
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

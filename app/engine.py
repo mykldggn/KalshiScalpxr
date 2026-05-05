@@ -83,8 +83,8 @@ class TradingEngine:
             if self.positions[ticker].quantity != 0 or self.positions[ticker].realized_pnl != 0
         ]
         open_orders = [order.to_dict() for order in reversed(self.orders) if order.status == "resting"]
-        recent_fills = [fill.to_dict() for fill in reversed(self.fills[:18])]
-        recent_logs = [log.to_dict() for log in reversed(self.logs[:18])]
+        recent_fills = [fill.to_dict() for fill in self.fills[:18]]
+        recent_logs = [log.to_dict() for log in self.logs[:18]]
         realized = round(sum(position.realized_pnl for position in self.positions.values()), 2)
         unrealized = round(sum(position.mark(self.markets[ticker].last_yes) for ticker, position in self.positions.items()), 2)
         gross = round(sum(abs(position.quantity) * self.markets[ticker].last_yes for ticker, position in self.positions.items()), 2)
@@ -126,6 +126,10 @@ class TradingEngine:
                 "operatorNotes": self.operator_notes,
             },
             "arb": self.arb_planner.snapshot(),
+            "diagnostics": {
+                "strategy": self._strategy_diagnostics_locked(),
+                "risk": self._risk_diagnostics_locked(gross, realized),
+            },
             "focusMarket": focus_market,
             "markets": market_rows,
             "positions": positions,
@@ -317,10 +321,7 @@ class TradingEngine:
         if abs(projected_qty) > self.risk.max_position_per_market:
             self._log("warn", f"Order blocked: projected position exceeds cap on {ticker}.", "risk")
             return False
-        gross_exposure = sum(
-            abs(pos.quantity) * self.markets[pos.ticker].last_yes for pos in self.positions.values()
-        )
-        gross_exposure += abs(signed_qty) * price
+        gross_exposure = self._projected_gross_exposure(ticker, signed_qty)
         if gross_exposure > self.risk.max_gross_exposure:
             self._log("warn", "Order blocked: gross exposure limit would be exceeded.", "risk")
             return False
@@ -410,7 +411,7 @@ class TradingEngine:
         threshold = self.strategy.edge_threshold_cents
         if position.quantity == 0:
             if edge_cents >= threshold:
-                self.place_order(
+                self._submit_strategy_order(
                     {
                         "ticker": ticker,
                         "side": "yes",
@@ -419,27 +420,29 @@ class TradingEngine:
                         "quantity": self.strategy.order_size,
                         "source": "strategy",
                         "postOnly": False,
-                    }
+                    },
+                    ticker,
+                    now_ts,
                 )
-                self.last_strategy_action[ticker] = now_ts
             elif edge_cents <= -threshold:
-                self.place_order(
+                self._submit_strategy_order(
                     {
                         "ticker": ticker,
                         "side": "no",
                         "action": "buy",
-                        "price": 1 - market.bid_yes,
+                        "price": 1 - market.ask_yes,
                         "quantity": self.strategy.order_size,
                         "source": "strategy",
                         "postOnly": False,
-                    }
+                    },
+                    ticker,
+                    now_ts,
                 )
-                self.last_strategy_action[ticker] = now_ts
             return
 
         current_mid = (market.bid_yes + market.ask_yes) / 2
         if position.quantity > 0 and (current_mid - position.avg_yes_price) * 100 >= target:
-            self.place_order(
+            self._submit_strategy_order(
                 {
                     "ticker": ticker,
                     "side": "yes",
@@ -448,11 +451,12 @@ class TradingEngine:
                     "quantity": min(abs(position.quantity), self.strategy.order_size),
                     "source": "strategy",
                     "postOnly": False,
-                }
+                },
+                ticker,
+                now_ts,
             )
-            self.last_strategy_action[ticker] = now_ts
         elif position.quantity < 0 and (position.avg_yes_price - current_mid) * 100 >= target:
-            self.place_order(
+            self._submit_strategy_order(
                 {
                     "ticker": ticker,
                     "side": "no",
@@ -461,8 +465,17 @@ class TradingEngine:
                     "quantity": min(abs(position.quantity), self.strategy.order_size),
                     "source": "strategy",
                     "postOnly": False,
-                }
+                },
+                ticker,
+                now_ts,
             )
+
+    def _submit_strategy_order(self, payload: dict, ticker: str, now_ts: float) -> None:
+        try:
+            self.place_order(payload)
+        except (RuntimeError, ValueError) as exc:
+            self._log("warn", f"Strategy order skipped on {ticker}: {exc}", "strategy")
+        finally:
             self.last_strategy_action[ticker] = now_ts
 
     def _try_fill_resting_orders(self) -> None:
@@ -470,7 +483,12 @@ class TradingEngine:
         for order in self.orders:
             if order.status != "resting":
                 continue
-            market = self.markets[order.ticker]
+            market = self.markets.get(order.ticker)
+            if market is None:
+                order.status = "canceled"
+                order.reason = "Market unavailable"
+                order.updated_at = now_iso()
+                continue
             executable, fill_price = self._is_marketable(order, market)
             age_seconds = (now - datetime.fromisoformat(order.created_at)).total_seconds()
             if age_seconds > 45:
@@ -488,6 +506,134 @@ class TradingEngine:
                 order.status = "canceled"
                 order.reason = reason
                 order.updated_at = now_iso()
+
+    def _projected_gross_exposure(self, ticker: str, signed_qty: int) -> float:
+        projected_quantities = {position.ticker: position.quantity for position in self.positions.values()}
+        for order in self.orders:
+            if order.status != "resting":
+                continue
+            order_qty, _ = yes_equivalent(order.side, order.action, order.price, order.open_quantity())
+            projected_quantities[order.ticker] = projected_quantities.get(order.ticker, 0) + order_qty
+        projected_quantities[ticker] = projected_quantities.get(ticker, 0) + signed_qty
+        return sum(
+            abs(quantity) * self.markets[market_ticker].last_yes
+            for market_ticker, quantity in projected_quantities.items()
+            if quantity and market_ticker in self.markets
+        )
+
+    def _strategy_diagnostics_locked(self) -> dict:
+        if not self.markets:
+            return {
+                "status": "no_markets",
+                "signal": "hold",
+                "reason": "No markets are loaded.",
+                "suggestedOrder": None,
+            }
+        focus_ticker = self.strategy.focus_ticker if self.strategy.focus_ticker in self.markets else next(iter(self.markets))
+        market = self.markets[focus_ticker]
+        position = self.positions[focus_ticker]
+        now_ts = utc_now().timestamp()
+        last_action = self.last_strategy_action.get(focus_ticker, 0.0)
+        cooldown_remaining = max(0, round(self.strategy.cooldown_seconds - (now_ts - last_action)))
+        resting_count = len([order for order in self.orders if order.status == "resting"])
+        edge_cents = (market.model_yes - ((market.bid_yes + market.ask_yes) / 2)) * 100
+        current_mid = (market.bid_yes + market.ask_yes) / 2
+        target_progress = 0.0
+        suggested_order = None
+        signal = "hold"
+        reason = "Waiting for edge or profit target."
+        status = "ready"
+
+        if self.mode != "paper":
+            status = "live_scaffold"
+            reason = "Live scaffold mode blocks execution."
+        elif self.risk.kill_switch:
+            status = "risk_halted"
+            reason = "Kill switch is engaged."
+        elif not self.strategy.enabled:
+            status = "disabled"
+            reason = "Strategy loop is disabled."
+        elif cooldown_remaining > 0:
+            status = "cooldown"
+            reason = "Cooldown is active after the last strategy action."
+        elif resting_count >= self.strategy.max_open_orders:
+            status = "order_capacity_full"
+            reason = "Max open strategy order capacity is in use."
+        elif position.quantity == 0:
+            if edge_cents >= self.strategy.edge_threshold_cents:
+                signal = "buy_yes"
+                reason = "YES edge is above threshold."
+                suggested_order = {
+                    "side": "yes",
+                    "action": "buy",
+                    "price": round(market.bid_yes, 4),
+                    "quantity": self.strategy.order_size,
+                }
+            elif edge_cents <= -self.strategy.edge_threshold_cents:
+                signal = "buy_no"
+                reason = "NO edge is above threshold."
+                suggested_order = {
+                    "side": "no",
+                    "action": "buy",
+                    "price": round(1 - market.ask_yes, 4),
+                    "quantity": self.strategy.order_size,
+                }
+        elif position.quantity > 0:
+            target_progress = (current_mid - position.avg_yes_price) * 100
+            if target_progress >= self.strategy.profit_target_cents:
+                signal = "sell_yes"
+                reason = "Long YES profit target is available."
+                suggested_order = {
+                    "side": "yes",
+                    "action": "sell",
+                    "price": round(market.bid_yes, 4),
+                    "quantity": min(abs(position.quantity), self.strategy.order_size),
+                }
+        else:
+            target_progress = (position.avg_yes_price - current_mid) * 100
+            if target_progress >= self.strategy.profit_target_cents:
+                signal = "sell_no"
+                reason = "Long NO profit target is available."
+                suggested_order = {
+                    "side": "no",
+                    "action": "sell",
+                    "price": round(1 - market.ask_yes, 4),
+                    "quantity": min(abs(position.quantity), self.strategy.order_size),
+                }
+
+        return {
+            "status": status,
+            "signal": signal,
+            "reason": reason,
+            "ticker": focus_ticker,
+            "edgeCents": round(edge_cents, 2),
+            "thresholdCents": self.strategy.edge_threshold_cents,
+            "profitTargetCents": self.strategy.profit_target_cents,
+            "targetProgressCents": round(target_progress, 2),
+            "cooldownRemainingSeconds": cooldown_remaining,
+            "restingOrders": resting_count,
+            "maxOpenOrders": self.strategy.max_open_orders,
+            "positionQuantity": position.quantity,
+            "positionDirection": position.directional_label(),
+            "suggestedOrder": suggested_order,
+        }
+
+    def _risk_diagnostics_locked(self, gross_exposure: float, realized_pnl: float) -> dict:
+        max_position_used = max((abs(position.quantity) for position in self.positions.values()), default=0)
+        daily_loss_used = max(0.0, -realized_pnl)
+        return {
+            "grossExposurePct": round((gross_exposure / self.risk.max_gross_exposure) * 100, 1)
+            if self.risk.max_gross_exposure
+            else 0.0,
+            "maxPositionPct": round((max_position_used / self.risk.max_position_per_market) * 100, 1)
+            if self.risk.max_position_per_market
+            else 0.0,
+            "dailyLossPct": round((daily_loss_used / self.risk.max_daily_loss) * 100, 1)
+            if self.risk.max_daily_loss
+            else 0.0,
+            "dailyLossRemaining": round(max(0.0, self.risk.max_daily_loss - daily_loss_used), 2),
+            "maxPositionUsed": max_position_used,
+        }
 
     def _log(self, level: str, message: str, context: str = "") -> None:
         self.logs.insert(0, ActivityLog(level=level, message=message, context=context))

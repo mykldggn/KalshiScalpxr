@@ -27,11 +27,13 @@ const el = {
   strategyCooldown: document.getElementById("strategy-cooldown"),
   strategyMaxOpen: document.getElementById("strategy-max-open"),
   strategyEnabled: document.getElementById("strategy-enabled"),
+  strategySignalCard: document.getElementById("strategy-signal-card"),
   riskForm: document.getElementById("risk-form"),
   riskMaxPosition: document.getElementById("risk-max-position"),
   riskMaxGross: document.getElementById("risk-max-gross"),
   riskMaxLoss: document.getElementById("risk-max-loss"),
   riskKillSwitch: document.getElementById("risk-kill-switch"),
+  riskMeter: document.getElementById("risk-meter"),
   orderForm: document.getElementById("order-form"),
   orderTicker: document.getElementById("order-ticker"),
   orderSide: document.getElementById("order-side"),
@@ -61,6 +63,19 @@ function formatPercentFromUnit(value) {
 function formatSigned(value, digits = 2) {
   const number = Number(value || 0);
   return `${number >= 0 ? "+" : ""}${number.toFixed(digits)}`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (character) => {
+    const replacements = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+    return replacements[character];
+  });
 }
 
 function showToast(message, isError = false) {
@@ -100,7 +115,7 @@ function hydrateSelectOptions(markets) {
   const options = markets
     .map(
       (market) =>
-        `<option value="${market.ticker}">${market.ticker} · ${market.matchup}</option>`
+        `<option value="${escapeHtml(market.ticker)}">${escapeHtml(market.ticker)} · ${escapeHtml(market.matchup)}</option>`
     )
     .join("");
   el.strategyFocus.innerHTML = options;
@@ -178,17 +193,17 @@ function renderWatchlist(snapshot) {
       const activeClass = market.ticker === state.selectedTicker ? "active" : "";
       const edgeClass = market.edgeYesCents >= 0 ? "edge-up" : "edge-down";
       return `
-        <tr class="${activeClass}" data-ticker="${market.ticker}">
+        <tr class="${activeClass}" data-ticker="${escapeHtml(market.ticker)}">
           <td>
-            <div class="market-title">${market.title}</div>
-            <div class="market-meta">${market.exchange} · ${market.matchup}</div>
+            <div class="market-title">${escapeHtml(market.title)}</div>
+            <div class="market-meta">${escapeHtml(market.exchange)} · ${escapeHtml(market.matchup)}</div>
           </td>
           <td>${formatPercentFromUnit(market.bidYes)}</td>
           <td>${formatPercentFromUnit(market.askYes)}</td>
           <td>${formatPercentFromUnit(market.modelYes)}</td>
           <td><span class="chip ${edgeClass}">${formatSigned(market.edgeYesCents)}c</span></td>
           <td>${market.spreadCents.toFixed(1)}c</td>
-          <td><span class="chip live">${market.status}</span></td>
+          <td><span class="chip live">${escapeHtml(market.status)}</span></td>
         </tr>
       `;
     })
@@ -199,6 +214,11 @@ function renderWatchlist(snapshot) {
 function renderFocusMarket(snapshot) {
   const market =
     snapshot.markets.find((item) => item.ticker === state.selectedTicker) || snapshot.focusMarket;
+  if (!market) {
+    el.focusExchange.textContent = "";
+    el.focusMarketCard.innerHTML = `<div class="list-sub">No focus market loaded.</div>`;
+    return;
+  }
   state.selectedTicker = market.ticker;
   el.focusExchange.textContent = `${market.exchange} · ${market.clock}`;
   const kickerParts = [market.matchup, market.venue, market.score].filter(
@@ -207,13 +227,13 @@ function renderFocusMarket(snapshot) {
   el.focusMarketCard.innerHTML = `
     <div class="focus-header">
       <div>
-        <div class="focus-title">${market.title}</div>
-        <div class="focus-kicker">${kickerParts.join(" · ")}</div>
+        <div class="focus-title">${escapeHtml(market.title)}</div>
+        <div class="focus-kicker">${escapeHtml(kickerParts.join(" · "))}</div>
       </div>
       <div class="focus-price">
         <span class="summary-label">Mid YES</span>
         <strong>${formatPercentFromUnit(market.midYes)}</strong>
-        <div class="panel-meta">${market.regime}</div>
+        <div class="panel-meta">${escapeHtml(market.regime)}</div>
       </div>
     </div>
     <div class="focus-grid">
@@ -224,7 +244,7 @@ function renderFocusMarket(snapshot) {
       <div class="mini-stat"><span>Momentum</span><strong>${formatSigned(market.momentum)}</strong></div>
       <div class="mini-stat"><span>Liquidity</span><strong>${market.liquidity}</strong></div>
       <div class="mini-stat"><span>Volume</span><strong>${market.volume}</strong></div>
-      <div class="mini-stat"><span>Market Note</span><strong>${market.notes}</strong></div>
+      <div class="mini-stat"><span>Market Note</span><strong>${escapeHtml(market.notes)}</strong></div>
     </div>
   `;
 }
@@ -236,13 +256,13 @@ function renderOrders(snapshot) {
         (order) => `
           <tr>
             <td>
-              <div class="market-title">${order.ticker}</div>
-              <div class="market-meta">${order.side.toUpperCase()} ${order.action.toUpperCase()} · ${order.source}</div>
+              <div class="market-title">${escapeHtml(order.ticker)}</div>
+              <div class="market-meta">${escapeHtml(order.side.toUpperCase())} ${escapeHtml(order.action.toUpperCase())} · ${escapeHtml(order.source)}</div>
             </td>
             <td>${formatPercentFromUnit(order.price)}</td>
             <td>${order.openQuantity}/${order.quantity}</td>
-            <td>${order.status}</td>
-            <td><button class="cancel-btn" data-cancel-order="${order.orderId}">Cancel</button></td>
+            <td>${escapeHtml(order.status)}</td>
+            <td><button class="cancel-btn" data-cancel-order="${escapeHtml(order.orderId)}">Cancel</button></td>
           </tr>
         `
       )
@@ -256,10 +276,10 @@ function renderPositions(snapshot) {
         (position) => `
           <tr>
             <td>
-              <div class="market-title">${position.ticker}</div>
-              <div class="market-meta">${position.title}</div>
+              <div class="market-title">${escapeHtml(position.ticker)}</div>
+              <div class="market-meta">${escapeHtml(position.title)}</div>
             </td>
-            <td>${position.direction}</td>
+            <td>${escapeHtml(position.direction)}</td>
             <td>${position.quantity}</td>
             <td class="${position.unrealizedPnl >= 0 ? "positive" : "negative"}">${formatMoney(position.unrealizedPnl)}</td>
           </tr>
@@ -281,15 +301,15 @@ function renderBroker(snapshot) {
         <div class="adapter-card">
           <div class="adapter-top">
             <div>
-              <div class="adapter-title">${adapter.label}</div>
-              <div class="adapter-state">${adapter.role}</div>
+              <div class="adapter-title">${escapeHtml(adapter.label)}</div>
+              <div class="adapter-state">${escapeHtml(adapter.role)}</div>
             </div>
-            <div class="adapter-state">${adapter.state}</div>
+            <div class="adapter-state">${escapeHtml(adapter.state)}</div>
           </div>
           <div class="adapter-tags">
-            ${adapter.capabilities.map((cap) => `<span class="adapter-tag">${cap}</span>`).join("")}
+            ${adapter.capabilities.map((cap) => `<span class="adapter-tag">${escapeHtml(cap)}</span>`).join("")}
           </div>
-          <div class="list-sub">${adapter.notes.join(" ")}</div>
+          <div class="list-sub">${escapeHtml(adapter.notes.join(" "))}</div>
         </div>
       `
     )
@@ -301,26 +321,90 @@ function renderArb(snapshot) {
   el.arbCard.innerHTML = `
     <div class="arb-row">
       <div class="arb-head">
-        <strong>${arb.status}</strong>
-        <span class="arb-status">${arb.executionMode.replaceAll("_", " ")}</span>
+        <strong>${escapeHtml(arb.status)}</strong>
+        <span class="arb-status">${escapeHtml(arb.executionMode.replaceAll("_", " "))}</span>
       </div>
-      <div class="list-sub">${arb.notes.join(" ")}</div>
+      <div class="list-sub">${escapeHtml(arb.notes.join(" "))}</div>
     </div>
     ${arb.watchlist
       .map(
         (pair) => `
           <div class="arb-row">
             <div class="arb-head">
-              <strong>${pair.canonicalMarket}</strong>
-              <span class="arb-status">${pair.status}</span>
+              <strong>${escapeHtml(pair.canonicalMarket)}</strong>
+              <span class="arb-status">${escapeHtml(pair.status)}</span>
             </div>
-            <div class="meta-inline">Primary: ${pair.primaryTicker}</div>
-            <div class="meta-inline">Secondary: ${pair.secondaryTicker}</div>
+            <div class="meta-inline">Primary: ${escapeHtml(pair.primaryTicker)}</div>
+            <div class="meta-inline">Secondary: ${escapeHtml(pair.secondaryTicker)}</div>
           </div>
         `
       )
       .join("")}
   `;
+}
+
+function humanize(value) {
+  return String(value || "hold").replaceAll("_", " ");
+}
+
+function renderStrategySignal(snapshot) {
+  const signal = snapshot.diagnostics?.strategy;
+  if (!signal) {
+    el.strategySignalCard.innerHTML = `<div class="list-sub">Strategy diagnostics unavailable.</div>`;
+    return;
+  }
+  const suggested = signal.suggestedOrder
+    ? `${signal.suggestedOrder.action.toUpperCase()} ${signal.suggestedOrder.side.toUpperCase()} ${signal.suggestedOrder.quantity} @ ${formatPercentFromUnit(signal.suggestedOrder.price)}`
+    : "No order";
+  const signalClass = signal.signal === "hold" ? "neutral" : "positive";
+  el.strategySignalCard.innerHTML = `
+    <div class="signal-top">
+      <div>
+        <div class="summary-label">Signal Monitor</div>
+        <div class="signal-title">${escapeHtml(humanize(signal.signal))}</div>
+      </div>
+      <span class="chip ${signalClass}">${escapeHtml(humanize(signal.status))}</span>
+    </div>
+    <div class="signal-grid">
+      <div class="mini-stat"><span>Edge</span><strong class="${signal.edgeCents >= 0 ? "positive" : "negative"}">${formatSigned(signal.edgeCents)}c</strong></div>
+      <div class="mini-stat"><span>Threshold</span><strong>${Number(signal.thresholdCents).toFixed(1)}c</strong></div>
+      <div class="mini-stat"><span>Target P/L</span><strong>${formatSigned(signal.targetProgressCents)}c</strong></div>
+      <div class="mini-stat"><span>Cooldown</span><strong>${signal.cooldownRemainingSeconds}s</strong></div>
+    </div>
+    <div class="signal-ticket">
+      <span>${escapeHtml(signal.ticker)}</span>
+      <strong>${escapeHtml(suggested)}</strong>
+    </div>
+    <div class="list-sub">${escapeHtml(signal.reason)} ${signal.positionQuantity ? `Position: ${escapeHtml(signal.positionDirection)} ${signal.positionQuantity}.` : ""}</div>
+  `;
+}
+
+function meterRow(label, pct, detail) {
+  const boundedPct = Math.max(0, Math.min(100, Number(pct || 0)));
+  const tone = boundedPct >= 85 ? "danger" : boundedPct >= 65 ? "warn" : "ok";
+  return `
+    <div class="meter-row">
+      <div class="meter-head">
+        <span>${escapeHtml(label)}</span>
+        <strong>${boundedPct.toFixed(1)}%</strong>
+      </div>
+      <div class="meter-track"><div class="meter-fill ${tone}" style="width: ${boundedPct}%"></div></div>
+      <div class="list-sub">${escapeHtml(detail)}</div>
+    </div>
+  `;
+}
+
+function renderRiskMeter(snapshot) {
+  const risk = snapshot.diagnostics?.risk;
+  if (!risk) {
+    el.riskMeter.innerHTML = "";
+    return;
+  }
+  el.riskMeter.innerHTML = [
+    meterRow("Gross exposure", risk.grossExposurePct, `${formatMoney(snapshot.summary.grossExposure)} used`),
+    meterRow("Position cap", risk.maxPositionPct, `${risk.maxPositionUsed} contracts at widest point`),
+    meterRow("Daily loss", risk.dailyLossPct, `${formatMoney(risk.dailyLossRemaining)} loss room`),
+  ].join("");
 }
 
 function renderFills(snapshot) {
@@ -330,10 +414,10 @@ function renderFills(snapshot) {
     (fill) => `
       <div class="list-item">
         <div class="list-title">
-          <strong>${fill.ticker}</strong>
-          <span>${fill.side.toUpperCase()} ${fill.action.toUpperCase()} · ${fill.quantity}</span>
+          <strong>${escapeHtml(fill.ticker)}</strong>
+          <span>${escapeHtml(fill.side.toUpperCase())} ${escapeHtml(fill.action.toUpperCase())} · ${fill.quantity}</span>
         </div>
-        <div class="list-sub">${formatPercentFromUnit(fill.price)} · ${fill.source} · ${new Date(fill.createdAt).toLocaleTimeString()}</div>
+        <div class="list-sub">${formatPercentFromUnit(fill.price)} · ${escapeHtml(fill.source)} · ${new Date(fill.createdAt).toLocaleTimeString()}</div>
       </div>
     `,
     "No fills yet."
@@ -347,10 +431,10 @@ function renderLogs(snapshot) {
     (log) => `
       <div class="list-item">
         <div class="list-title">
-          <strong>${log.level.toUpperCase()}</strong>
+          <strong>${escapeHtml(log.level.toUpperCase())}</strong>
           <span>${new Date(log.createdAt).toLocaleTimeString()}</span>
         </div>
-        <div class="list-sub">${log.message}${log.context ? ` · ${log.context}` : ""}</div>
+        <div class="list-sub">${escapeHtml(log.message)}${log.context ? ` · ${escapeHtml(log.context)}` : ""}</div>
       </div>
     `,
     "No system events yet."
@@ -369,6 +453,8 @@ function renderAll(snapshot) {
   renderPositions(snapshot);
   renderBroker(snapshot);
   renderArb(snapshot);
+  renderStrategySignal(snapshot);
+  renderRiskMeter(snapshot);
   renderFills(snapshot);
   renderLogs(snapshot);
   if (!state.controlsHydrated) {

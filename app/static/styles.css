@@ -366,6 +366,103 @@ tbody tr.active {
     color: var(--danger);
 }
 
+.chip.neutral {
+    color: var(--muted);
+    background: rgba(145, 164, 197, 0.1);
+    border-color: rgba(145, 164, 197, 0.18);
+}
+
+.chip.positive {
+    color: var(--accent);
+    background: rgba(110, 231, 183, 0.1);
+    border-color: rgba(110, 231, 183, 0.2);
+}
+
+.signal-card {
+    display: grid;
+    gap: 12px;
+    padding: 14px;
+    margin-bottom: 14px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.02);
+}
+
+.signal-top,
+.signal-ticket,
+.meter-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+}
+
+.signal-title {
+    margin-top: 4px;
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 30px;
+    line-height: 1;
+    text-transform: uppercase;
+}
+
+.signal-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.signal-ticket {
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    background: rgba(5, 11, 21, 0.35);
+    font-size: 12px;
+}
+
+.signal-ticket span {
+    color: var(--muted);
+}
+
+.meter-stack {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.02);
+}
+
+.meter-row {
+    display: grid;
+    gap: 6px;
+}
+
+.meter-head {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.meter-head strong {
+    color: var(--text);
+}
+
+.meter-track {
+    height: 8px;
+    overflow: hidden;
+    border: 1px solid rgba(165, 185, 215, 0.14);
+    background: rgba(5, 11, 21, 0.8);
+}
+
+.meter-fill {
+    height: 100%;
+    background: var(--accent);
+}
+
+.meter-fill.warn {
+    background: var(--warn);
+}
+
+.meter-fill.danger {
+    background: var(--danger);
+}
+
 .adapter-grid,
 .arb-card {
     display: grid;
@@ -552,6 +649,7 @@ tbody tr.active {
     .topbar,
     .grid-two,
     .focus-grid,
+    .signal-grid,
     .summary-grid {
         grid-template-columns: 1fr;
         display: grid;

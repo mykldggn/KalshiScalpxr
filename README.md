@@ -16,6 +16,7 @@ The goal is to let you iterate on market selection, execution logic, and risk co
 - **Present market discovery:** pulls current open Kalshi markets from the public REST API
 - **Paper execution lane:** strategy and manual orders stay simulated even when market data is live
 - **Manual refresh:** force a market refresh from the watchlist header when you want a new open-contract sweep
+- **Signal and risk monitor:** shows the current strategy signal, cooldown, target progress, and risk-limit usage
 - **Optional real-time upgrade:** authenticated Kalshi ticker WebSocket can tighten the feed beyond REST polling
 - **Future arb-ready shape:** the second-venue adapter and arb planner stay visible in the architecture from day one
 
@@ -55,6 +56,7 @@ That keeps the first version useful and safe while preserving the architecture n
   - cooldown
   - max resting orders
 - Supports manual operator orders, open-order cancellation, risk controls, reset, and emergency stop
+- Includes resting-order exposure in risk gates so pending paper orders count before another order is accepted
 - Surfaces the future venue-adapter / arb-planner architecture directly in the UI
 - Falls back to a synthetic sports slate if public market discovery is unavailable
 
