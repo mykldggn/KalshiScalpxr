@@ -1,0 +1,143 @@
+# KalshiScalpxr
+
+Kalshi-first sports trading workstation built for paper scalping now and cross-exchange research later.
+
+The MVP is intentionally opinionated:
+
+- execution is **Kalshi-first**
+- trading is **paper-only**
+- live trading is represented as a **scaffold**, not an enabled feature
+- cross-exchange arbitrage is treated as a **future module**, not an MVP dependency
+
+That keeps the first version useful and safe while preserving the architecture needed for a second venue later.
+
+## What it does
+
+- Polls current open Kalshi markets through the public REST API and streams the normalized watchlist through a FastAPI backend and WebSocket channel
+- Optionally upgrades to authenticated Kalshi ticker WebSocket updates when API credentials are configured
+- Normalizes YES / NO order logic so the system can support multi-venue comparison later
+- Runs a simple paper scalping loop with configurable:
+  - focus ticker
+  - order size
+  - edge threshold
+  - profit target
+  - cooldown
+  - max resting orders
+- Supports manual operator orders, open-order cancellation, risk controls, reset, and emergency stop
+- Surfaces the future venue-adapter / arb-planner architecture directly in the UI
+- Falls back to a synthetic sports slate if public market discovery is unavailable
+
+## Architecture
+
+The project is shaped to fit this plan:
+
+1. If you are U.S.-based, build around **Kalshi first**
+2. Architect it so a **second venue adapter** can plug in later
+3. Treat **cross-exchange arb** as a future module, not MVP scope
+
+### Current modules
+
+- `app/adapters.py`
+  - `KalshiPaperAdapter`: active execution + market-data path for MVP
+  - `SecondaryVenueScaffoldAdapter`: dormant second-venue boundary
+- `app/arb.py`
+  - `CrossVenueArbPlanner`: future comparison layer, currently non-executing
+- `app/engine.py`
+  - orchestration, paper order handling, strategy loop, positions, fills, risk logic
+- `app/main.py`
+  - FastAPI app, REST controls, and WebSocket snapshot stream
+
+## Why this shape matters
+
+This keeps you from hard-coding a one-off Kalshi bot that becomes painful to extend later.
+
+When you add a second venue, you should be able to:
+
+- ingest the second venue into the same normalized market model
+- compare equivalent contracts in the arb planner
+- keep execution routing and hedge logic behind venue-specific adapters
+
+without rewriting the operator UI or strategy-control layer.
+
+## Project structure
+
+```text
+KalshiScalpxr/
+├── app/
+│   ├── __init__.py
+│   ├── adapters.py
+│   ├── arb.py
+│   ├── engine.py
+│   ├── main.py
+│   ├── models.py
+│   └── static/
+│       ├── app.js
+│       ├── index.html
+│       └── styles.css
+├── tests/
+│   └── test_engine.py
+├── requirements.txt
+└── README.md
+```
+
+## Run locally
+
+```bash
+cd "/Users/michaelduggan/Desktop/VSCode/KalshiScalpxr"
+python3 -m pip install -r requirements.txt
+python3 -m uvicorn app.main:app --reload --port 8042
+```
+
+Then open:
+
+```text
+http://127.0.0.1:8042
+```
+
+## Test
+
+```bash
+cd "/Users/michaelduggan/Desktop/VSCode/KalshiScalpxr"
+python3 -m unittest discover -s tests
+```
+
+## Next extensions
+
+1. Add signed private REST execution endpoints for live order entry once you want to move beyond paper
+2. Introduce persisted order / fill storage in SQLite or Postgres
+3. Add replay mode from stored market snapshots
+4. Add venue mapping for equivalent contracts across exchanges
+5. Upgrade `CrossVenueArbPlanner` to score fees, fill risk, and hedge slippage
+6. Add a broker router that can decide:
+   - single-venue execution
+   - hedge-on-fill
+   - passive arb only
+
+## Important note
+
+This project is a paper-trading workstation scaffold. It is not a claim of profitable or compliant live execution.
+
+## Public data source
+
+- Open markets: `GET /trade-api/v2/events?status=open&with_nested_markets=true`
+- Public market-data guide: https://docs.kalshi.com/getting_started/quick_start_market_data
+
+## Optional real-time WebSocket configuration
+
+If you want near-real-time Kalshi ticker updates on top of the public market list, set:
+
+```bash
+export KALSHI_API_KEY_ID="your-api-key-id"
+export KALSHI_PRIVATE_KEY_PATH="/absolute/path/to/your/kalshi-private.key"
+export KALSHI_ENABLE_WS="true"
+```
+
+Optional knobs:
+
+```bash
+export KALSHI_USE_DEMO="false"
+export KALSHI_REFRESH_SECONDS="30"
+export KALSHI_OPEN_MARKET_LIMIT="36"
+```
+
+Without those credentials, the workstation still works using public REST polling plus the manual `Refresh Markets` button.

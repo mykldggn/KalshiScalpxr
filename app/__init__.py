@@ -1,0 +1,1 @@
+"""KalshiScalpxr application package."""

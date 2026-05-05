@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KalshiScalpxr</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+    <header class="topbar">
+        <div>
+            <div class="eyebrow">Kalshi-first paper trading workstation</div>
+            <h1>KalshiScalpxr</h1>
+            <p class="hero-copy">
+                Live sports scalping desk built around normalized YES/NO markets, clean operator controls,
+                and a future-ready cross-exchange adapter boundary.
+            </p>
+        </div>
+        <div class="hero-actions">
+            <button id="paper-mode-btn" class="pill active">Paper Active</button>
+            <button id="live-mode-btn" class="pill muted">Live Scaffold</button>
+            <button id="reset-paper-btn" class="pill">Reset Paper Book</button>
+            <button id="emergency-stop-btn" class="pill danger">Emergency Stop</button>
+        </div>
+    </header>
+
+    <main class="page">
+        <section class="summary-grid" id="summary-grid"></section>
+
+        <section class="workspace">
+            <div class="left-column">
+                <div class="panel">
+                    <div class="panel-head">
+                        <div>
+                            <h2>Live Watchlist</h2>
+                            <p>Normalized sports contracts from the active Kalshi market lane.</p>
+                        </div>
+                        <div class="panel-head-tools">
+                            <button id="refresh-markets-btn" class="pill slim">Refresh Markets</button>
+                            <div class="panel-meta" id="market-timestamp">Waiting for feed…</div>
+                        </div>
+                    </div>
+                    <div class="table-shell watchlist-shell">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Market</th>
+                                    <th>Bid</th>
+                                    <th>Ask</th>
+                                    <th>Model</th>
+                                    <th>Edge</th>
+                                    <th>Spread</th>
+                                    <th>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="watchlist-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="panel panel-highlight">
+                    <div class="panel-head">
+                        <div>
+                            <h2>Focus Market</h2>
+                            <p>What the strategy engine is leaning on right now.</p>
+                        </div>
+                        <div class="panel-meta" id="focus-exchange"></div>
+                    </div>
+                    <div id="focus-market-card" class="focus-card"></div>
+                </div>
+
+                <div class="grid-two">
+                    <div class="panel">
+                        <div class="panel-head">
+                            <div>
+                                <h2>Open Orders</h2>
+                                <p>Resting paper orders on the Kalshi execution lane.</p>
+                            </div>
+                        </div>
+                        <div class="table-shell compact">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Order</th>
+                                        <th>Px</th>
+                                        <th>Qty</th>
+                                        <th>Status</th>
+                                        <th></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="orders-body"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-head">
+                            <div>
+                                <h2>Positions</h2>
+                                <p>YES-equivalent inventory and PnL.</p>
+                            </div>
+                        </div>
+                        <div class="table-shell compact">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Market</th>
+                                        <th>Dir</th>
+                                        <th>Qty</th>
+                                        <th>U-PnL</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="positions-body"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="grid-two">
+                    <div class="panel">
+                        <div class="panel-head">
+                            <div>
+                                <h2>Recent Fills</h2>
+                                <p>Execution tape from the paper broker.</p>
+                            </div>
+                        </div>
+                        <div id="fills-list" class="list-stack"></div>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-head">
+                            <div>
+                                <h2>System Log</h2>
+                                <p>Risk, strategy, and operator events.</p>
+                            </div>
+                        </div>
+                        <div id="logs-list" class="list-stack"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="right-column">
+                <div class="panel">
+                    <div class="panel-head">
+                        <div>
+                            <h2>Broker Topology</h2>
+                            <p>Kalshi-first now, second venue later.</p>
+                        </div>
+                    </div>
+                    <div id="adapter-grid" class="adapter-grid"></div>
+                    <div class="note-strip">
+                        <strong>MVP routing:</strong> only the Kalshi paper adapter can execute. Cross-exchange logic stays visible but inactive until a second venue is wired and normalized.
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head">
+                        <div>
+                            <h2>Strategy Controls</h2>
+                            <p>Paper-only scalping loop with guardrails.</p>
+                        </div>
+                    </div>
+                    <form id="strategy-form" class="form-grid">
+                        <label>
+                            Focus Ticker
+                            <select id="strategy-focus"></select>
+                        </label>
+                        <label>
+                            Order Size
+                            <input id="strategy-order-size" type="number" min="1" max="10">
+                        </label>
+                        <label>
+                            Edge Threshold (cents)
+                            <input id="strategy-edge" type="number" min="0.5" max="20" step="0.5">
+                        </label>
+                        <label>
+                            Profit Target (cents)
+                            <input id="strategy-profit" type="number" min="0.5" max="20" step="0.5">
+                        </label>
+                        <label>
+                            Cooldown (seconds)
+                            <input id="strategy-cooldown" type="number" min="1" max="120">
+                        </label>
+                        <label>
+                            Max Open Orders
+                            <input id="strategy-max-open" type="number" min="1" max="20">
+                        </label>
+                        <label class="toggle">
+                            <input id="strategy-enabled" type="checkbox">
+                            <span>Enable strategy loop</span>
+                        </label>
+                        <button type="submit" class="primary-btn">Apply Strategy</button>
+                    </form>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head">
+                        <div>
+                            <h2>Risk Controls</h2>
+                            <p>Inventory and drawdown brakes before live execution ever exists.</p>
+                        </div>
+                    </div>
+                    <form id="risk-form" class="form-grid">
+                        <label>
+                            Max Position / Market
+                            <input id="risk-max-position" type="number" min="1" max="100">
+                        </label>
+                        <label>
+                            Max Gross Exposure
+                            <input id="risk-max-gross" type="number" min="10" max="5000" step="5">
+                        </label>
+                        <label>
+                            Max Daily Loss
+                            <input id="risk-max-loss" type="number" min="5" max="2000" step="5">
+                        </label>
+                        <label class="toggle">
+                            <input id="risk-kill-switch" type="checkbox">
+                            <span>Engage kill switch</span>
+                        </label>
+                        <button type="submit" class="primary-btn secondary">Apply Risk</button>
+                    </form>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head">
+                        <div>
+                            <h2>Manual Ticket</h2>
+                            <p>Operator override on the active paper venue.</p>
+                        </div>
+                    </div>
+                    <form id="order-form" class="form-grid">
+                        <label>
+                            Ticker
+                            <select id="order-ticker"></select>
+                        </label>
+                        <label>
+                            Side
+                            <select id="order-side">
+                                <option value="yes">Buy/Sell YES</option>
+                                <option value="no">Buy/Sell NO</option>
+                            </select>
+                        </label>
+                        <label>
+                            Action
+                            <select id="order-action">
+                                <option value="buy">Buy</option>
+                                <option value="sell">Sell</option>
+                            </select>
+                        </label>
+                        <label>
+                            Price
+                            <input id="order-price" type="number" min="0.01" max="0.99" step="0.01">
+                        </label>
+                        <label>
+                            Quantity
+                            <input id="order-quantity" type="number" min="1" max="50" step="1" value="3">
+                        </label>
+                        <label class="toggle">
+                            <input id="order-post-only" type="checkbox">
+                            <span>Post only</span>
+                        </label>
+                        <button type="submit" class="primary-btn">Send Order</button>
+                    </form>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head">
+                        <div>
+                            <h2>Future Arb Module</h2>
+                            <p>Visible now so we don’t paint ourselves into a single-venue corner.</p>
+                        </div>
+                    </div>
+                    <div id="arb-card" class="arb-card"></div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <div id="toast" class="toast" hidden></div>
+    <script src="/static/app.js"></script>
+</body>
+</html>
