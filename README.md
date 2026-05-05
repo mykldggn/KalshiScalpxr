@@ -1,6 +1,37 @@
 # KalshiScalpxr
 
-Kalshi-first sports trading workstation built for paper scalping now and cross-exchange research later.
+KalshiScalpxr is a Kalshi-first sports trading workstation built for paper scalping now and cross-exchange research later.
+
+It is designed to feel like an operator desk rather than a script:
+
+- current open Kalshi markets in a normalized YES/NO format
+- configurable paper strategy loop and manual ticket
+- live watchlist, focus panel, order state, fills, and logs
+- clean adapter boundaries so a second venue can plug in later without rewriting the UI
+
+The goal is to let you iterate on market selection, execution logic, and risk controls in one place before you decide how far to push live routing.
+
+## Feature Highlights
+
+- **Present market discovery:** pulls current open Kalshi markets from the public REST API
+- **Paper execution lane:** strategy and manual orders stay simulated even when market data is live
+- **Manual refresh:** force a market refresh from the watchlist header when you want a new open-contract sweep
+- **Optional real-time upgrade:** authenticated Kalshi ticker WebSocket can tighten the feed beyond REST polling
+- **Future arb-ready shape:** the second-venue adapter and arb planner stay visible in the architecture from day one
+
+## Feed Modes
+
+KalshiScalpxr can run in three practical data states:
+
+1. **Synthetic fallback**
+   - shown when live market discovery is unavailable
+   - keeps the UI usable and the paper engine testable
+2. **Live open markets**
+   - current open contracts loaded from Kalshi's public REST endpoints
+   - best default mode if you want present market options without credentials
+3. **Live WebSocket assisted**
+   - same live market list, but with authenticated ticker updates layered on top
+   - requires a Kalshi API key ID and private key
 
 The MVP is intentionally opinionated:
 
@@ -141,3 +172,39 @@ export KALSHI_OPEN_MARKET_LIMIT="36"
 ```
 
 Without those credentials, the workstation still works using public REST polling plus the manual `Refresh Markets` button.
+
+If you prefer a file-based setup, create a local env file and source it before starting the app:
+
+```bash
+cd "/Users/michaelduggan/Desktop/VSCode/KalshiScalpxr"
+cp .env.example .env
+set -a
+source .env
+set +a
+python3 -m uvicorn app.main:app --reload --port 8042
+```
+
+### Recommended local values
+
+Use production market discovery unless you are explicitly testing on demo:
+
+```bash
+KALSHI_ENABLE_WS=true
+KALSHI_USE_DEMO=false
+KALSHI_REFRESH_SECONDS=30
+KALSHI_OPEN_MARKET_LIMIT=36
+```
+
+### Where the credentials come from
+
+According to Kalshi's official docs:
+
+- create an API key from **Account & security -> API Keys**
+- save the **API Key ID**
+- download the **private key** file and keep the absolute path handy
+
+Official references:
+
+- Authenticated requests: https://docs.kalshi.com/getting_started/quick_start_authenticated_requests
+- WebSockets: https://docs.kalshi.com/getting_started/quick_start_websockets
+- Public market data: https://docs.kalshi.com/getting_started/quick_start_market_data
