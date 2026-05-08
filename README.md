@@ -1,6 +1,6 @@
 # KalshiScalpxr
 
-KalshiScalpxr is a Kalshi-first sports trading workstation built for paper scalping now and cross-exchange research later.
+KalshiScalpxr is a Kalshi-first prediction-market workstation built for paper scalping now and cross-exchange research later.
 
 It is designed to feel like an operator desk rather than a script:
 
@@ -13,13 +13,15 @@ The goal is to let you iterate on market selection, execution logic, and risk co
 
 ## Feature Highlights
 
-- **Present market discovery:** pulls current open Kalshi markets from the public REST API
+- **Present market discovery:** pulls current open Kalshi markets from the public REST API, including broad open-market pagination plus configured priority series
 - **Near-term priority:** ranks markets resolving in the next 0-48 hours above long-dated contracts, while still accounting for spread, liquidity, and volume
 - **Paper execution lane:** strategy and manual orders stay simulated even when market data is live
+- **Active bet tracking:** live paper positions, working orders, target progress, and take-profit timing
+- **Quant timing layer:** probability/EV suggestions with an optional XGBoost model hook
 - **Manual refresh:** force a market refresh from the watchlist header when you want a new open-contract sweep
 - **Signal and risk monitor:** shows the current strategy signal, cooldown, target progress, and risk-limit usage
 - **Optional real-time upgrade:** authenticated Kalshi ticker WebSocket can tighten the feed beyond REST polling
-- **Future arb-ready shape:** the second-venue adapter and arb planner stay visible in the architecture from day one
+- **Future arb-ready shape:** normalized canonical IDs, venue metadata, and the second-venue arb planner stay visible in the architecture from day one
 
 ## Feed Modes
 
@@ -48,8 +50,12 @@ That keeps the first version useful and safe while preserving the architecture n
 
 - Polls current open Kalshi markets through the public REST API and streams the normalized watchlist through a FastAPI backend and WebSocket channel
 - Prioritizes the live watchlist by resolution window so 24-48 hour markets surface ahead of long-dated, high-volume contracts
+- Merges broad open-market pages with configured priority series, defaulting to sports, crypto, weather, and macro tickers so important contracts are not buried behind Kalshi's general feed order
+- Generates scalping timing suggestions from event probability, model probability, passive/cross EV, spread, and time-to-close
+- Can load an XGBoost probability model from `KALSHI_XGBOOST_MODEL_PATH`, with a built-in heuristic fallback when no model is configured
 - Optionally upgrades to authenticated Kalshi ticker WebSocket updates when API credentials are configured
 - Normalizes YES / NO order logic so the system can support multi-venue comparison later
+- Emits canonical market IDs and arb-readiness scores so a future Polymarket adapter can publish comparable books into the same normalized shape
 - Runs a simple paper scalping loop with configurable:
   - focus ticker
   - order size
@@ -59,7 +65,7 @@ That keeps the first version useful and safe while preserving the architecture n
   - max resting orders
 - Supports manual operator orders, open-order cancellation, risk controls, reset, and emergency stop
 - Includes resting-order exposure in risk gates so pending paper orders count before another order is accepted
-- Surfaces the future venue-adapter / arb-planner architecture directly in the UI
+- Keeps the future venue-adapter / arb-planner architecture available in backend snapshots
 - Falls back to a synthetic sports slate if public market discovery is unavailable
 
 ## Architecture
@@ -81,6 +87,8 @@ The project is shaped to fit this plan:
   - orchestration, paper order handling, strategy loop, positions, fills, risk logic
 - `app/main.py`
   - FastAPI app, REST controls, and WebSocket snapshot stream
+- `app/quant.py`
+  - probability model interface, heuristic fallback, and optional XGBoost loading
 
 ## Why this shape matters
 
@@ -105,11 +113,13 @@ KalshiScalpxr/
 │   ├── engine.py
 │   ├── main.py
 │   ├── models.py
+│   ├── quant.py
 │   └── static/
 │       ├── app.js
 │       ├── index.html
 │       └── styles.css
 ├── tests/
+│   ├── test_adapters.py
 │   └── test_engine.py
 ├── requirements.txt
 └── README.md
@@ -154,7 +164,8 @@ This project is a paper-trading workstation scaffold. It is not a claim of profi
 
 ## Public data source
 
-- Open markets: `GET /trade-api/v2/events?status=open&with_nested_markets=true`
+- Open events: `GET /trade-api/v2/events?status=open&with_nested_markets=true`
+- Open markets: `GET /trade-api/v2/markets?status=open&limit=1000&mve_filter=exclude`
 - Public market-data guide: https://docs.kalshi.com/getting_started/quick_start_market_data
 
 ## Optional real-time WebSocket configuration
@@ -172,8 +183,14 @@ Optional knobs:
 ```bash
 export KALSHI_USE_DEMO="false"
 export KALSHI_REFRESH_SECONDS="30"
-export KALSHI_OPEN_MARKET_LIMIT="36"
+export KALSHI_OPEN_MARKET_LIMIT="180"
 export KALSHI_EVENT_PAGE_LIMIT="8"
+export KALSHI_OPEN_MARKET_PAGE_LIMIT="6"
+export KALSHI_ENABLE_BROAD_MARKET_SYNC="true"
+export KALSHI_MVE_FILTER="exclude"
+export KALSHI_PRIORITY_SERIES="KXNBAGAME,KXNHLGAME,KXMLBGAME,KXUCLGAME,KXBTC,KXETH,KXHIGHNY,KXFEDDECISION,KXCPI"
+export KALSHI_ENABLE_XGBOOST="true"
+export KALSHI_XGBOOST_MODEL_PATH="/absolute/path/to/your/xgboost-model.json"
 ```
 
 Without those credentials, the workstation still works using public REST polling plus the manual `Refresh Markets` button.
@@ -197,8 +214,14 @@ Use production market discovery unless you are explicitly testing on demo:
 KALSHI_ENABLE_WS=true
 KALSHI_USE_DEMO=false
 KALSHI_REFRESH_SECONDS=30
-KALSHI_OPEN_MARKET_LIMIT=36
+KALSHI_OPEN_MARKET_LIMIT=180
 KALSHI_EVENT_PAGE_LIMIT=8
+KALSHI_OPEN_MARKET_PAGE_LIMIT=6
+KALSHI_ENABLE_BROAD_MARKET_SYNC=true
+KALSHI_MVE_FILTER=exclude
+KALSHI_PRIORITY_SERIES=KXNBAGAME,KXNHLGAME,KXMLBGAME,KXUCLGAME,KXBTC,KXETH,KXHIGHNY,KXFEDDECISION,KXCPI
+KALSHI_ENABLE_XGBOOST=true
+KALSHI_XGBOOST_MODEL_PATH=
 ```
 
 ### Where the credentials come from

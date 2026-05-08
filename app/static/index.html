@@ -12,34 +12,317 @@
 <body>
     <header class="topbar">
         <div>
-            <div class="eyebrow">Kalshi-first paper trading workstation</div>
+            <div class="eyebrow">Paper trading · live market data</div>
             <h1>KalshiScalpxr</h1>
             <p class="hero-copy">
-                Live sports scalping desk built around normalized YES/NO markets, clean operator controls,
-                and a future-ready cross-exchange adapter boundary.
+                Track near-term Kalshi markets, paper positions, and probability-based timing cues in one clean view.
             </p>
         </div>
         <div class="hero-actions">
-            <button id="paper-mode-btn" class="pill active">Paper Active</button>
-            <button id="live-mode-btn" class="pill muted">Live Scaffold</button>
-            <button id="reset-paper-btn" class="pill">Reset Paper Book</button>
-            <button id="emergency-stop-btn" class="pill danger">Emergency Stop</button>
+            <div class="ui-mode-toggle" id="ui-mode-toggle" aria-label="UI mode">
+                <button type="button" class="active" data-ui-mode="beginner">Beginner</button>
+                <button type="button" data-ui-mode="advanced">Advanced</button>
+            </div>
+            <button id="paper-mode-btn" class="pill active">Paper Mode</button>
+            <button id="live-mode-btn" class="pill muted">Live Preview</button>
+            <button id="reset-paper-btn" class="pill">Reset</button>
+            <button id="emergency-stop-btn" class="pill danger">Stop</button>
         </div>
     </header>
 
     <main class="page">
         <section class="summary-grid" id="summary-grid"></section>
 
+        <section class="panel panel-market">
+            <div class="panel-head market-selector-head">
+                <div>
+                    <h2>Market Desk</h2>
+                    <p id="market-filter-summary">Waiting for feed…</p>
+                </div>
+                <div class="market-selector-tools">
+                    <label class="market-search-label">
+                        Search
+                        <input id="market-search" type="search" placeholder="Ticker, team, market">
+                    </label>
+                    <button id="market-menu-toggle" class="market-menu-toggle" type="button" aria-expanded="true">
+                        <span>Selected Market</span>
+                        <strong id="market-menu-selected">Loading market…</strong>
+                        <em id="market-menu-selected-meta"></em>
+                    </button>
+                    <label class="market-picker-label native-picker-label">
+                        Native market selector
+                        <select id="market-picker"></select>
+                    </label>
+                </div>
+            </div>
+            <div class="filter-tabs" id="market-filter-tabs" aria-label="Market filters">
+                <button type="button" class="filter-tab active" data-market-filter="all"><span>All</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="sports"><span>Sports</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="nba"><span>NBA</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="nhl"><span>NHL</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="finance"><span>Finance</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="crypto"><span>Crypto</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="politics"><span>Politics</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="near"><span>Near</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="volume"><span>Volume</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="ready"><span>Ready</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="positions"><span>Positions</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="kalshi"><span>Kalshi</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="polymarket"><span>Polymarket</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="both"><span>Both Venues</span><strong>0</strong></button>
+                <button type="button" class="filter-tab" data-market-filter="arb"><span>Arb Map</span><strong>0</strong></button>
+            </div>
+            <div class="preset-tabs" id="market-preset-tabs" aria-label="Market presets">
+                <button type="button" data-market-preset="beginner">Beginner Picks</button>
+                <button type="button" data-market-preset="volume">Highest Volume</button>
+                <button type="button" data-market-preset="soon">Closing Soon</button>
+                <button type="button" data-market-preset="edge">Best Edge</button>
+                <button type="button" data-market-preset="tight">Tight Spreads</button>
+                <button type="button" data-market-preset="favorites">Favorites</button>
+            </div>
+            <div id="market-menu" class="market-menu">
+                <div id="market-menu-list" class="market-menu-list"></div>
+            </div>
+            <div id="focus-market-card" class="focus-card"></div>
+        </section>
+
+        <nav class="desk-tabs" id="desk-tabs" aria-label="Dashboard sections">
+            <button type="button" class="active" data-desk-view="terminal">Terminal</button>
+            <button type="button" data-desk-view="window">Market Window</button>
+            <button type="button" data-desk-view="markets" data-advanced-tab>Market Watch</button>
+            <button type="button" data-desk-view="orders">Orders</button>
+            <button type="button" data-desk-view="positions">Positions</button>
+            <button type="button" data-desk-view="controls" data-advanced-tab>Controls</button>
+            <button type="button" data-desk-view="activity" data-advanced-tab>Activity</button>
+        </nav>
+
         <section class="workspace">
-            <div class="left-column">
+            <div class="view-panel terminal-layout" data-view-panel="terminal">
+                <div class="panel terminal-panel">
+                    <div class="panel-head">
+                        <div>
+                            <h2>Market Terminal</h2>
+                            <p id="terminal-summary">Waiting for markets…</p>
+                        </div>
+                        <div class="panel-head-tools">
+                            <button id="terminal-save-preset-btn" class="pill slim" type="button">Save View</button>
+                            <button id="terminal-load-preset-btn" class="pill slim" type="button">Load View</button>
+                            <button id="terminal-reset-btn" class="pill slim" type="button">Clear Filters</button>
+                            <button id="terminal-refresh-btn" class="pill slim" type="button">Refresh</button>
+                        </div>
+                    </div>
+                    <div class="duplicate-market-toggle" id="duplicate-market-toggle" aria-label="Duplicate market filter">
+                        <span>
+                            <strong>Duplicate Events</strong>
+                            <em>Only Kalshi + Polymarket count as duplicate arb markets</em>
+                        </span>
+                        <div>
+                            <button type="button" class="active" data-duplicate-mode="all">All Markets</button>
+                            <button type="button" data-duplicate-mode="both">Kalshi + Polymarket Only</button>
+                        </div>
+                    </div>
+                    <div class="terminal-filter-grid">
+                        <label>
+                            Search
+                            <input id="terminal-search" type="search" placeholder="Team, ticker, outcome">
+                        </label>
+                        <label>
+                            League
+                            <select id="terminal-league-filter"></select>
+                        </label>
+                        <label>
+                            Venue
+                            <select id="terminal-venue-filter"></select>
+                        </label>
+                        <label>
+                            Venue Map
+                            <select id="terminal-map-filter">
+                                <option value="all">Any map</option>
+                                <option value="both">Kalshi + Polymarket</option>
+                                <option value="single">Single venue</option>
+                                <option value="kalshi_only">Kalshi only</option>
+                                <option value="polymarket_only">Polymarket only</option>
+                            </select>
+                        </label>
+                        <label>
+                            Type
+                            <select id="terminal-type-filter"></select>
+                        </label>
+                        <label>
+                            Status
+                            <select id="terminal-status-filter"></select>
+                        </label>
+                        <label>
+                            Signal
+                            <select id="terminal-signal-filter">
+                                <option value="all">All signals</option>
+                                <option value="ready">Scalp ready</option>
+                                <option value="live">Live game matched</option>
+                                <option value="edge">3c+ edge</option>
+                                <option value="tight">Tight spread</option>
+                                <option value="arb">Arb mapped</option>
+                                <option value="both">Both venues</option>
+                                <option value="consensus">Consensus gap</option>
+                                <option value="favorites">Favorites</option>
+                            </select>
+                        </label>
+                        <label>
+                            Resolve
+                            <select id="terminal-time-filter">
+                                <option value="all">Any time</option>
+                                <option value="live_ending">Live / ending</option>
+                                <option value="live_now">Live now</option>
+                                <option value="thirty_minutes">Next 30m</option>
+                                <option value="two_hours">Next 2h</option>
+                                <option value="six_hours">Next 6h</option>
+                                <option value="day">Next 24h</option>
+                                <option value="week">Next 7d</option>
+                                <option value="far">Later</option>
+                            </select>
+                        </label>
+                        <label>
+                            Sort
+                            <select id="terminal-sort">
+                                <option value="volume">Volume</option>
+                                <option value="soon">Soonest</option>
+                                <option value="edge">Edge</option>
+                                <option value="capture">Capture</option>
+                                <option value="spread">Tightest</option>
+                            </select>
+                        </label>
+                        <label>
+                            Min Volume
+                            <input id="terminal-min-volume" type="number" min="0" step="1000" placeholder="0">
+                        </label>
+                        <label>
+                            Max Spread
+                            <input id="terminal-max-spread" type="number" min="0" step="0.5" placeholder="Any">
+                        </label>
+                    </div>
+                    <div class="terminal-quick-filters" id="terminal-quick-filters" aria-label="Terminal quick filters">
+                        <button type="button" data-terminal-preset="both">Both Venues</button>
+                        <button type="button" data-terminal-preset="volume">High Volume</button>
+                        <button type="button" data-terminal-preset="ending">Live Ending</button>
+                        <button type="button" data-terminal-preset="day">Next 24h</button>
+                        <button type="button" data-terminal-preset="edge">Best Edge</button>
+                    </div>
+                    <div id="terminal-metrics" class="terminal-metrics"></div>
+                    <div class="terminal-body">
+                        <aside class="terminal-games">
+                            <div class="terminal-section-head">
+                                <span>Games / Events</span>
+                                <strong id="terminal-game-count">0</strong>
+                            </div>
+                            <div id="terminal-game-list" class="terminal-game-list"></div>
+                        </aside>
+                        <section class="terminal-offerings">
+                            <div class="terminal-section-head terminal-selected-head">
+                                <span id="terminal-selected-title">Select a game</span>
+                                <strong id="terminal-market-count">0 markets</strong>
+                            </div>
+                            <div id="terminal-market-list" class="terminal-market-list"></div>
+                        </section>
+                    </div>
+                </div>
+            </div>
+
+            <div class="view-panel market-window-layout" data-view-panel="window">
+                <div class="panel market-window-panel">
+                    <div class="panel-head">
+                        <div>
+                            <h2>Market Window</h2>
+                            <p>Focused prices, payoff math, and a lightweight paper ticket.</p>
+                        </div>
+                    </div>
+                    <div id="simple-market-window" class="simple-market-window"></div>
+                    <div id="market-explainer" class="market-explainer"></div>
+                </div>
+                <div class="panel simple-browser-panel">
+                    <div class="panel-head">
+                        <div>
+                            <h2>Browse</h2>
+                            <p>High-volume markets from the current filter.</p>
+                        </div>
+                    </div>
+                    <div id="simple-market-list" class="simple-market-list"></div>
+                    <div class="side-section">
+                        <h3>Favorites</h3>
+                        <div id="favorites-list" class="simple-market-list"></div>
+                    </div>
+                    <div class="side-section">
+                        <h3>Alerts</h3>
+                        <div id="alert-list" class="alert-list"></div>
+                    </div>
+                    <div class="side-section">
+                        <h3>Live Scalp</h3>
+                        <div id="live-scalp-card" class="model-lab-card"></div>
+                    </div>
+                    <div class="side-section">
+                        <h3>Why This Signal</h3>
+                        <div id="why-signal-card" class="model-lab-card"></div>
+                    </div>
+                    <div class="side-section">
+                        <h3>Source Stack</h3>
+                        <div id="source-stack-card" class="model-lab-card"></div>
+                    </div>
+                    <div class="side-section">
+                        <h3>Model Lab</h3>
+                        <div id="model-lab-card" class="model-lab-card"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="view-panel left-column" data-view-panel="markets" hidden>
+                <div class="panel panel-primary action-board">
+                    <div class="panel-head">
+                        <div>
+                            <h2>Action Board</h2>
+                            <p id="action-board-summary">No paper activity yet.</p>
+                        </div>
+                    </div>
+                    <div class="action-columns">
+                        <div>
+                            <div class="list-label">Active Bets</div>
+                            <div id="active-bets-list" class="bet-stack"></div>
+                        </div>
+                        <div>
+                            <div class="list-label">Timing</div>
+                            <div id="timing-list" class="suggestion-stack"></div>
+                        </div>
+                    </div>
+                </div>
                 <div class="panel">
                     <div class="panel-head">
                         <div>
-                            <h2>Live Watchlist</h2>
-                            <p>Normalized sports contracts from the active Kalshi market lane.</p>
+                            <h2>Volume Leaders</h2>
+                            <p>Most traded markets across the current venue feed.</p>
+                        </div>
+                    </div>
+                    <div id="volume-leaders-list" class="volume-leader-grid"></div>
+                </div>
+                <div class="panel">
+                    <div class="panel-head">
+                        <div>
+                            <h2>Arb Matrix</h2>
+                            <p id="arb-map-summary">Waiting for normalized venue map.</p>
+                        </div>
+                    </div>
+                    <div id="arb-map-list" class="arb-map-grid"></div>
+                </div>
+                <div class="panel">
+                    <div class="panel-head">
+                        <div>
+                            <h2>Market Watch</h2>
+                            <p>Sorted by timing, spread, liquidity, and volume.</p>
                         </div>
                         <div class="panel-head-tools">
-                            <button id="refresh-markets-btn" class="pill slim">Refresh Markets</button>
+                            <div class="sort-tabs" id="market-sort-tabs" aria-label="Market sorting">
+                                <button type="button" class="active" data-market-sort="priority">Timing</button>
+                                <button type="button" data-market-sort="volume">Volume</button>
+                                <button type="button" data-market-sort="edge">Edge</button>
+                                <button type="button" data-market-sort="soon">Soon</button>
+                            </div>
+                            <button id="refresh-markets-btn" class="pill slim">Refresh</button>
                             <div class="panel-meta" id="market-timestamp">Waiting for feed…</div>
                         </div>
                     </div>
@@ -61,125 +344,81 @@
                         </table>
                     </div>
                 </div>
+            </div>
 
-                <div class="panel panel-highlight">
+            <div class="view-panel left-column" data-view-panel="orders" hidden>
+                <div class="panel panel-orders">
                     <div class="panel-head">
                         <div>
-                            <h2>Focus Market</h2>
-                            <p>What the strategy engine is leaning on right now.</p>
-                        </div>
-                        <div class="panel-meta" id="focus-exchange"></div>
-                    </div>
-                    <div id="focus-market-card" class="focus-card"></div>
-                </div>
-
-                <div class="grid-two">
-                    <div class="panel">
-                        <div class="panel-head">
-                            <div>
-                                <h2>Open Orders</h2>
-                                <p>Resting paper orders on the Kalshi execution lane.</p>
-                            </div>
-                        </div>
-                        <div class="table-shell compact">
-                            <table>
-                                <thead>
-                                    <tr>
-                                        <th>Order</th>
-                                        <th>Px</th>
-                                        <th>Qty</th>
-                                        <th>Status</th>
-                                        <th></th>
-                                    </tr>
-                                </thead>
-                                <tbody id="orders-body"></tbody>
-                            </table>
+                            <h2>Orders</h2>
+                            <p id="orders-summary">No resting paper orders.</p>
                         </div>
                     </div>
-
-                    <div class="panel">
-                        <div class="panel-head">
-                            <div>
-                                <h2>Positions</h2>
-                                <p>YES-equivalent inventory and PnL.</p>
-                            </div>
-                        </div>
-                        <div class="table-shell compact">
-                            <table>
-                                <thead>
-                                    <tr>
-                                        <th>Market</th>
-                                        <th>Dir</th>
-                                        <th>Qty</th>
-                                        <th>U-PnL</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="positions-body"></tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="grid-two">
-                    <div class="panel">
-                        <div class="panel-head">
-                            <div>
-                                <h2>Recent Fills</h2>
-                                <p>Execution tape from the paper broker.</p>
-                            </div>
-                        </div>
-                        <div id="fills-list" class="list-stack"></div>
-                    </div>
-
-                    <div class="panel">
-                        <div class="panel-head">
-                            <div>
-                                <h2>System Log</h2>
-                                <p>Risk, strategy, and operator events.</p>
-                            </div>
-                        </div>
-                        <div id="logs-list" class="list-stack"></div>
+                    <div class="table-shell compact">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Order</th>
+                                    <th>Px</th>
+                                    <th>Qty</th>
+                                    <th>Status</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody id="orders-body"></tbody>
+                        </table>
                     </div>
                 </div>
             </div>
 
-            <div class="right-column">
+            <div class="view-panel left-column" data-view-panel="positions" hidden>
                 <div class="panel">
                     <div class="panel-head">
                         <div>
-                            <h2>Broker Topology</h2>
-                            <p>Kalshi-first now, second venue later.</p>
+                            <h2>Positions</h2>
+                            <p>Current paper inventory and P/L.</p>
                         </div>
                     </div>
-                    <div id="adapter-grid" class="adapter-grid"></div>
-                    <div class="note-strip">
-                        <strong>MVP routing:</strong> only the Kalshi paper adapter can execute. Cross-exchange logic stays visible but inactive until a second venue is wired and normalized.
+                    <div class="table-shell compact">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Market</th>
+                                    <th>Dir</th>
+                                    <th>Qty</th>
+                                    <th>U-PnL</th>
+                                </tr>
+                            </thead>
+                            <tbody id="positions-body"></tbody>
+                        </table>
                     </div>
                 </div>
+            </div>
 
+            <div class="view-panel control-grid" data-view-panel="controls" hidden>
                 <div class="panel">
                     <div class="panel-head">
                         <div>
-                            <h2>Strategy Controls</h2>
-                            <p>Paper-only scalping loop with guardrails.</p>
+                            <h2>Auto Strategy</h2>
+                            <p>Paper scalping loop and timing settings.</p>
                         </div>
                     </div>
                     <div id="strategy-signal-card" class="signal-card"></div>
                     <form id="strategy-form" class="form-grid">
                         <label>
-                            Focus Ticker
+                            Market
                             <select id="strategy-focus"></select>
                         </label>
                         <label>
-                            Order Size
+                            Contracts
                             <input id="strategy-order-size" type="number" min="1" max="10">
                         </label>
                         <label>
-                            Edge Threshold (cents)
+                            Entry Edge (cents)
                             <input id="strategy-edge" type="number" min="0.5" max="20" step="0.5">
                         </label>
                         <label>
-                            Profit Target (cents)
+                            Take Profit (cents)
                             <input id="strategy-profit" type="number" min="0.5" max="20" step="0.5">
                         </label>
                         <label>
@@ -187,31 +426,31 @@
                             <input id="strategy-cooldown" type="number" min="1" max="120">
                         </label>
                         <label>
-                            Max Open Orders
+                            Max Orders
                             <input id="strategy-max-open" type="number" min="1" max="20">
                         </label>
                         <label class="toggle">
                             <input id="strategy-enabled" type="checkbox">
-                            <span>Enable strategy loop</span>
+                            <span>Run auto strategy</span>
                         </label>
-                        <button type="submit" class="primary-btn">Apply Strategy</button>
+                        <button type="submit" class="primary-btn">Save Strategy</button>
                     </form>
                 </div>
 
                 <div class="panel">
                     <div class="panel-head">
                         <div>
-                            <h2>Risk Controls</h2>
-                            <p>Inventory and drawdown brakes before live execution ever exists.</p>
+                            <h2>Safety Limits</h2>
+                            <p>Position, exposure, and loss limits for paper trading.</p>
                         </div>
                     </div>
                     <form id="risk-form" class="form-grid">
                         <label>
-                            Max Position / Market
+                            Max Contracts / Market
                             <input id="risk-max-position" type="number" min="1" max="100">
                         </label>
                         <label>
-                            Max Gross Exposure
+                            Max Exposure
                             <input id="risk-max-gross" type="number" min="10" max="5000" step="5">
                         </label>
                         <label>
@@ -220,18 +459,18 @@
                         </label>
                         <label class="toggle">
                             <input id="risk-kill-switch" type="checkbox">
-                            <span>Engage kill switch</span>
+                            <span>Stop all new orders</span>
                         </label>
                         <div id="risk-meter" class="meter-stack"></div>
-                        <button type="submit" class="primary-btn secondary">Apply Risk</button>
+                        <button type="submit" class="primary-btn secondary">Save Limits</button>
                     </form>
                 </div>
 
                 <div class="panel">
                     <div class="panel-head">
                         <div>
-                            <h2>Manual Ticket</h2>
-                            <p>Operator override on the active paper venue.</p>
+                            <h2>Place Paper Order</h2>
+                            <p>Send a manual simulated order.</p>
                         </div>
                     </div>
                     <form id="order-form" class="form-grid">
@@ -268,20 +507,50 @@
                         <button type="submit" class="primary-btn">Send Order</button>
                     </form>
                 </div>
+            </div>
 
-                <div class="panel">
-                    <div class="panel-head">
-                        <div>
-                            <h2>Future Arb Module</h2>
-                            <p>Visible now so we don’t paint ourselves into a single-venue corner.</p>
+            <div class="view-panel left-column" data-view-panel="activity" hidden>
+                <div class="grid-two">
+                    <div class="panel">
+                        <div class="panel-head">
+                            <div>
+                                <h2>Recent Fills</h2>
+                                <p>Latest completed paper trades.</p>
+                            </div>
                         </div>
+                        <div id="fills-list" class="list-stack"></div>
                     </div>
-                    <div id="arb-card" class="arb-card"></div>
+
+                    <div class="panel">
+                        <div class="panel-head">
+                            <div>
+                                <h2>System Log</h2>
+                                <p>Recent risk, strategy, and order events.</p>
+                            </div>
+                        </div>
+                        <div id="logs-list" class="list-stack"></div>
+                    </div>
                 </div>
             </div>
         </section>
+
     </main>
 
+    <div id="trade-review-modal" class="modal-backdrop" hidden>
+        <div class="modal">
+            <div class="panel-head">
+                <div>
+                    <h2>Review Trade</h2>
+                    <p>Confirm the paper order before it is sent.</p>
+                </div>
+            </div>
+            <div id="trade-review-body" class="trade-review-body"></div>
+            <div class="modal-actions">
+                <button type="button" id="trade-review-cancel" class="pill">Cancel</button>
+                <button type="button" id="trade-review-confirm" class="primary-btn">Confirm Paper Trade</button>
+            </div>
+        </div>
+    </div>
     <div id="toast" class="toast" hidden></div>
     <script src="/static/app.js"></script>
 </body>

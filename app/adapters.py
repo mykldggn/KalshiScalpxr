@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import random
+import re
 import threading
 import time
 from abc import ABC, abstractmethod
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from .models import Market, clamp, now_iso
 
@@ -29,6 +30,24 @@ def _to_float(value: Any, default: float = 0.0) -> float:
 
 def _to_int(value: Any, default: int = 0) -> int:
     return int(round(_to_float(value, float(default))))
+
+
+def _json_list(value: Any) -> list[Any]:
+    if value in (None, ""):
+        return []
+    if isinstance(value, list):
+        return value
+    if isinstance(value, tuple):
+        return list(value)
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return [part.strip() for part in value.split(",") if part.strip()]
+        if isinstance(parsed, list):
+            return parsed
+        return [parsed]
+    return [value]
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -144,6 +163,42 @@ def _sport_from_league(league: str, category: str) -> str:
     if league_name in {"NASCAR", "F1"}:
         return "Motorsport"
     return category_name or "Sports"
+
+
+def _slug(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")[:120] or "market"
+
+
+def _series_root(value: str) -> str:
+    return str(value or "").split("-")[0].upper()
+
+
+def _category_from_text(*parts: str) -> str:
+    text = " ".join(part for part in parts if part).lower()
+    league = _league_from_text(*parts)
+    if league:
+        return "Sports"
+    if any(token in text for token in ("bitcoin", "btc", "ethereum", "crypto", "solana", "doge")):
+        return "Crypto"
+    if any(token in text for token in ("fed", "inflation", "cpi", "gdp", "recession", "rate cut", "unemployment")):
+        return "Economics"
+    if any(token in text for token in ("stock", "nasdaq", "s&p", "dow", "market cap", "earnings")):
+        return "Finance"
+    if any(token in text for token in ("election", "senate", "congress", "president", "trump", "biden", "republican", "democrat")):
+        return "Politics"
+    if any(token in text for token in ("weather", "temperature", "hurricane", "rain", "snow")):
+        return "Weather"
+    if any(token in text for token in ("movie", "album", "grammy", "oscar", "stream", "box office")):
+        return "Culture"
+    if any(token in text for token in ("ai", "spacex", "tesla", "openai", "iphone", "nvidia")):
+        return "Technology"
+    return "Kalshi"
+
+
+def _canonical_id_for_market(event_title: str, title: str, outcome: str, series_ticker: str) -> str:
+    event_key = _slug(event_title or title or series_ticker)
+    outcome_key = _slug(outcome or title)
+    return f"{event_key}::{outcome_key}"
 
 
 class KalshiTickerSocketClient:
@@ -310,8 +365,23 @@ class KalshiPaperAdapter(VenueAdapter):
         self.random = random.Random(seed)
         self.public_base_url = os.getenv("KALSHI_PUBLIC_BASE_URL", "https://api.elections.kalshi.com").rstrip("/")
         self.refresh_interval_seconds = max(10, int(os.getenv("KALSHI_REFRESH_SECONDS", "30")))
-        self.market_limit = max(8, min(120, int(os.getenv("KALSHI_OPEN_MARKET_LIMIT", "36"))))
+        self.market_limit = max(24, min(600, int(os.getenv("KALSHI_OPEN_MARKET_LIMIT", "180"))))
         self.event_page_limit = max(1, min(12, int(os.getenv("KALSHI_EVENT_PAGE_LIMIT", "8"))))
+        self.open_market_page_limit = max(1, min(20, int(os.getenv("KALSHI_OPEN_MARKET_PAGE_LIMIT", "6"))))
+        self.broad_market_sync_enabled = os.getenv("KALSHI_ENABLE_BROAD_MARKET_SYNC", "true").lower() not in {
+            "0",
+            "false",
+            "no",
+        }
+        self.mve_filter = os.getenv("KALSHI_MVE_FILTER", "exclude").strip().lower()
+        self.priority_series_tickers = [
+            ticker.strip()
+            for ticker in os.getenv(
+                "KALSHI_PRIORITY_SERIES",
+                "KXNBAGAME,KXNHLGAME,KXMLBGAME,KXUCLGAME,KXBTC,KXETH,KXHIGHNY,KXFEDDECISION,KXCPI",
+            ).split(",")
+            if ticker.strip()
+        ]
         self.ws_enabled = os.getenv("KALSHI_ENABLE_WS", "true").lower() not in {"0", "false", "no"}
         self.ws_client = KalshiTickerSocketClient(
             api_key_id=os.getenv("KALSHI_API_KEY_ID", ""),
@@ -493,6 +563,7 @@ class KalshiPaperAdapter(VenueAdapter):
             volatility=item["volatility"],
             liquidity=item["liquidity"],
             volume=volume,
+            volume_24h=volume,
             edge_yes=clamp(item["bias"], -0.08, 0.08),
             momentum=0.0,
             regime=item["regime"],
@@ -501,6 +572,10 @@ class KalshiPaperAdapter(VenueAdapter):
             hours_to_close=hours_to_close,
             resolution_bucket=_resolution_bucket(hours_to_close),
             priority_score=_market_priority_score(hours_to_close, volume, item["liquidity"], ask - bid),
+            canonical_id=_canonical_id_for_market(item["matchup"], item["title"], item["title"], item["league"]),
+            outcome=item["title"],
+            venue_key="kalshi",
+            arb_group=_slug(item["matchup"]),
         )
 
     def _step_synthetic(self, markets: dict[str, Market]) -> None:
@@ -565,7 +640,13 @@ class KalshiPaperAdapter(VenueAdapter):
         self.last_sync_monotonic = now
         try:
             open_events = self._fetch_open_events()
-            live_markets = self._normalize_open_events(open_events, markets)
+            priority_series_markets = self._fetch_priority_series_markets()
+            broad_open_markets = self._fetch_broad_open_markets() if self.broad_market_sync_enabled else []
+            live_markets = self._merge_market_sets(
+                self._normalize_open_events(open_events, markets),
+                self._normalize_market_rows(priority_series_markets, markets),
+                self._normalize_market_rows(broad_open_markets, markets),
+            )
         except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
             self.last_sync_error = str(exc)
             self.last_sync_mode = "synthetic_fallback" if self.using_fallback else "live_stale"
@@ -651,6 +732,44 @@ class KalshiPaperAdapter(VenueAdapter):
                 break
         return all_events
 
+    def _fetch_priority_series_markets(self) -> list[dict[str, Any]]:
+        markets: list[dict[str, Any]] = []
+        for series_ticker in self.priority_series_tickers:
+            params = {
+                "status": "open",
+                "series_ticker": series_ticker,
+                "limit": 1000,
+            }
+            url = f"{self.public_base_url}/trade-api/v2/markets?{urlencode(params)}"
+            with urlopen(url, timeout=8) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            markets.extend(payload.get("markets", []))
+        return markets
+
+    def _fetch_broad_open_markets(self) -> list[dict[str, Any]]:
+        cursor = ""
+        markets: list[dict[str, Any]] = []
+        pages = 0
+        while True:
+            params = {
+                "status": "open",
+                "limit": 1000,
+            }
+            if self.mve_filter in {"exclude", "only"}:
+                params["mve_filter"] = self.mve_filter
+            if cursor:
+                params["cursor"] = cursor
+            url = f"{self.public_base_url}/trade-api/v2/markets?{urlencode(params)}"
+            with urlopen(url, timeout=10) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            page_markets = payload.get("markets", [])
+            markets.extend(page_markets)
+            pages += 1
+            cursor = payload.get("cursor") or ""
+            if not cursor or pages >= self.open_market_page_limit:
+                break
+        return markets
+
     def _rank_markets(self, markets: list[Market]) -> dict[str, Market]:
         ranked = sorted(
             markets,
@@ -663,6 +782,12 @@ class KalshiPaperAdapter(VenueAdapter):
             reverse=True,
         )
         return {market.ticker: market for market in ranked[: self.market_limit]}
+
+    def _merge_market_sets(self, *market_sets: dict[str, Market]) -> dict[str, Market]:
+        merged: dict[str, Market] = {}
+        for market_set in market_sets:
+            merged.update(market_set)
+        return self._rank_markets(list(merged.values()))
 
     def _normalize_open_events(
         self,
@@ -690,6 +815,39 @@ class KalshiPaperAdapter(VenueAdapter):
             normalized_markets.append(normalized_market)
         return self._rank_markets(normalized_markets)
 
+    def _normalize_market_rows(
+        self,
+        markets: list[dict[str, Any]],
+        previous_markets: dict[str, Market],
+    ) -> dict[str, Market]:
+        normalized_markets: list[Market] = []
+        for market in markets:
+            ticker = str(market.get("ticker") or "")
+            if not ticker:
+                continue
+            if str(market.get("status", "")).lower() not in {"open", "paused", "active"}:
+                continue
+            event_ticker = str(market.get("event_ticker") or ticker)
+            series_ticker = _series_root(event_ticker or ticker)
+            title = str(market.get("title") or event_ticker or ticker)
+            outcome = str(market.get("yes_sub_title") or market.get("subtitle") or "")
+            category = str(market.get("category") or "") or _category_from_text(
+                series_ticker,
+                event_ticker,
+                title,
+                outcome,
+            )
+            event = {
+                "category": category,
+                "series_ticker": series_ticker,
+                "title": str(market.get("event_title") or market.get("event_subtitle") or title),
+                "sub_title": outcome,
+            }
+            normalized_markets.append(
+                self._normalize_market(event, market, previous_markets.get(ticker))
+            )
+        return self._rank_markets(normalized_markets)
+
     def _normalize_market(
         self,
         event: dict[str, Any],
@@ -706,12 +864,13 @@ class KalshiPaperAdapter(VenueAdapter):
             or ""
         )
         matchup = event_title or market_subtitle or title
+        series_ticker = str(event.get("series_ticker") or _series_root(ticker) or "Kalshi")
         league = _league_from_text(
-            str(event.get("series_ticker") or ""),
+            series_ticker,
             event_title,
             market_subtitle,
             title,
-        ) or str(event.get("series_ticker") or "Kalshi")
+        ) or series_ticker
         sport = _sport_from_league(league, str(event.get("category") or "Sports"))
 
         bid_yes = _to_float(market.get("yes_bid_dollars"), 0.0)
@@ -734,8 +893,14 @@ class KalshiPaperAdapter(VenueAdapter):
         model_shift = clamp((last_yes - previous_last) * 0.35, -0.03, 0.03)
         model_yes = clamp(mid_yes + model_shift, 0.01, 0.99)
         status = str(market.get("status") or "open").upper()
-        close_time = str(market.get("close_time") or market.get("expiration_time") or "")
+        close_time = str(
+            market.get("expected_expiration_time")
+            or market.get("close_time")
+            or market.get("expiration_time")
+            or ""
+        )
         volume = _to_int(market.get("volume_fp"))
+        volume_24h = _to_int(market.get("volume_24h_fp"), volume)
         liquidity = _to_int(market.get("liquidity_dollars"))
         spread = ask_yes - bid_yes
         hours_to_close = _hours_until_close(close_time)
@@ -768,6 +933,7 @@ class KalshiPaperAdapter(VenueAdapter):
             volatility=volatility,
             liquidity=liquidity,
             volume=volume,
+            volume_24h=volume_24h,
             edge_yes=model_yes - mid_yes,
             momentum=momentum,
             regime="Live public market",
@@ -776,6 +942,10 @@ class KalshiPaperAdapter(VenueAdapter):
             hours_to_close=hours_to_close,
             resolution_bucket=resolution_bucket,
             priority_score=priority_score,
+            canonical_id=_canonical_id_for_market(matchup, title, market_subtitle, series_ticker),
+            outcome=market_subtitle,
+            venue_key="kalshi",
+            arb_group=_slug(matchup or title or series_ticker),
             updated_at=str(market.get("updated_time") or now_iso()),
         )
 
@@ -794,6 +964,10 @@ class KalshiPaperAdapter(VenueAdapter):
             notes.append(
                 "Market discovery is polling current open Kalshi markets from the public REST API while execution stays paper-only."
             )
+            if self.broad_market_sync_enabled:
+                notes.append(
+                    f"Broad open-market sync is enabled across up to {self.open_market_page_limit} paginated market pages with mve_filter={self.mve_filter or 'none'}."
+                )
         if self.ws_enabled and self.ws_client.enabled:
             if ws_snapshot["connected"]:
                 notes.append("Authenticated Kalshi ticker WebSocket is connected for near-real-time market updates.")
@@ -820,6 +994,7 @@ class KalshiPaperAdapter(VenueAdapter):
                 "orderbook",
                 "paper_execution",
                 "public_open_markets",
+                "broad_market_discovery" if self.broad_market_sync_enabled else "priority_series_only",
                 "authenticated_ws_ticker" if self.ws_enabled else "rest_polling_only",
                 "risk_hooks",
                 "strategy_loop",
@@ -828,6 +1003,319 @@ class KalshiPaperAdapter(VenueAdapter):
 
     def close(self) -> None:
         self.ws_client.stop()
+
+
+class PolymarketGammaAdapter(VenueAdapter):
+    key = "polymarket_gamma"
+    label = "Polymarket"
+
+    def __init__(self, seed: int = 42) -> None:
+        self.random = random.Random(seed)
+        self.enabled = os.getenv("POLYMARKET_ENABLE", "true").lower() not in {"0", "false", "no"}
+        self.gamma_base_url = os.getenv("POLYMARKET_GAMMA_BASE_URL", "https://gamma-api.polymarket.com").rstrip("/")
+        self.refresh_interval_seconds = max(20, int(os.getenv("POLYMARKET_REFRESH_SECONDS", "45")))
+        self.market_limit = max(10, min(250, int(os.getenv("POLYMARKET_MARKET_LIMIT", "80"))))
+        self.last_sync_monotonic = 0.0
+        self.last_sync_at = ""
+        self.last_sync_error = ""
+        self.last_sync_mode = "disabled" if not self.enabled else "fallback_seed"
+        self.using_fallback = True
+
+    def bootstrap_markets(self) -> dict[str, Market]:
+        if not self.enabled:
+            return {}
+        return self._rank_markets(self._fallback_markets())
+
+    def step(self, markets: dict[str, Market]) -> dict[str, Market]:
+        if not self.enabled:
+            return {}
+        maybe_live = self._maybe_refresh_live_markets(markets)
+        if maybe_live is not None:
+            return maybe_live
+        if markets:
+            return markets
+        return self._rank_markets(self._fallback_markets())
+
+    def force_refresh(self, markets: dict[str, Market]) -> dict[str, Market] | None:
+        if not self.enabled:
+            return {}
+        self.last_sync_monotonic = 0.0
+        return self._maybe_refresh_live_markets(markets)
+
+    def _fallback_specs(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "ticker": "POLY-NBA-LAL-GSW-WIN",
+                "title": "Will the Lakers win tonight?",
+                "sport": "Basketball",
+                "league": "NBA",
+                "matchup": "Lakers vs Warriors",
+                "outcome": "Will the Lakers win tonight?",
+                "bid_yes": 0.64,
+                "ask_yes": 0.66,
+                "liquidity": 3200,
+                "volume": 88000,
+                "hours_to_close": 7.2,
+            },
+            {
+                "ticker": "POLY-MLB-NYY-BOS-WIN",
+                "title": "Will the Yankees win this game?",
+                "sport": "Baseball",
+                "league": "MLB",
+                "matchup": "Yankees vs Red Sox",
+                "outcome": "Will the Yankees win this game?",
+                "bid_yes": 0.51,
+                "ask_yes": 0.53,
+                "liquidity": 2600,
+                "volume": 54000,
+                "hours_to_close": 2.3,
+            },
+            {
+                "ticker": "POLY-NHL-NYR-CAR-WIN",
+                "title": "Will the Rangers win in regulation?",
+                "sport": "Hockey",
+                "league": "NHL",
+                "matchup": "Rangers vs Hurricanes",
+                "outcome": "Will the Rangers win in regulation?",
+                "bid_yes": 0.48,
+                "ask_yes": 0.5,
+                "liquidity": 2100,
+                "volume": 39000,
+                "hours_to_close": 12.0,
+            },
+        ]
+
+    def _fallback_markets(self) -> list[Market]:
+        markets = []
+        for spec in self._fallback_specs():
+            close_time = (datetime.now(timezone.utc) + timedelta(hours=spec["hours_to_close"])).isoformat()
+            mid_yes = (spec["bid_yes"] + spec["ask_yes"]) / 2
+            markets.append(
+                Market(
+                    exchange=self.label,
+                    ticker=spec["ticker"],
+                    title=spec["title"],
+                    sport=spec["sport"],
+                    league=spec["league"],
+                    matchup=spec["matchup"],
+                    status="LIVE",
+                    score=spec["outcome"],
+                    clock=_format_close_label(close_time, "OPEN"),
+                    venue="Polymarket",
+                    fair_yes=mid_yes,
+                    model_yes=mid_yes,
+                    bid_yes=spec["bid_yes"],
+                    ask_yes=spec["ask_yes"],
+                    last_yes=mid_yes,
+                    volatility=0.02,
+                    liquidity=spec["liquidity"],
+                    volume=spec["volume"],
+                    volume_24h=spec["volume"],
+                    edge_yes=0.0,
+                    momentum=0.0,
+                    regime="Polymarket fallback seed",
+                    notes="Read-only Polymarket seed used until Gamma market discovery succeeds.",
+                    close_time=close_time,
+                    hours_to_close=spec["hours_to_close"],
+                    resolution_bucket=_resolution_bucket(spec["hours_to_close"]),
+                    priority_score=_market_priority_score(
+                        spec["hours_to_close"],
+                        spec["volume"],
+                        spec["liquidity"],
+                        spec["ask_yes"] - spec["bid_yes"],
+                    ),
+                    canonical_id=_canonical_id_for_market(
+                        spec["matchup"],
+                        spec["title"],
+                        spec["outcome"],
+                        spec["league"],
+                    ),
+                    outcome=spec["outcome"],
+                    venue_key="polymarket",
+                    arb_group=_slug(spec["matchup"]),
+                )
+            )
+        return markets
+
+    def _fetch_gamma_markets(self) -> list[dict[str, Any]]:
+        params = {
+            "active": "true",
+            "closed": "false",
+            "limit": self.market_limit,
+        }
+        url = f"{self.gamma_base_url}/markets?{urlencode(params)}"
+        request = Request(
+            url,
+            headers={
+                "Accept": "application/json",
+                "User-Agent": "KalshiScalpxr/0.1 read-only arb scanner",
+            },
+        )
+        with urlopen(request, timeout=8) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        if isinstance(payload, list):
+            return payload
+        return payload.get("markets") or payload.get("data") or []
+
+    def _maybe_refresh_live_markets(self, previous_markets: dict[str, Market]) -> dict[str, Market] | None:
+        now = time.monotonic()
+        if self.last_sync_monotonic and now - self.last_sync_monotonic < self.refresh_interval_seconds:
+            return None
+        self.last_sync_monotonic = now
+        try:
+            rows = self._fetch_gamma_markets()
+            normalized = self._normalize_markets(rows, previous_markets)
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
+            self.last_sync_error = str(exc)
+            self.last_sync_mode = "fallback_seed" if self.using_fallback else "live_stale"
+            return None
+        if not normalized:
+            self.last_sync_error = "Polymarket Gamma returned no active open markets."
+            self.last_sync_mode = "fallback_seed" if self.using_fallback else "live_stale"
+            return None
+        self.last_sync_at = now_iso()
+        self.last_sync_error = ""
+        self.last_sync_mode = "live_gamma"
+        self.using_fallback = False
+        return normalized
+
+    def _normalize_markets(
+        self,
+        market_rows: list[dict[str, Any]],
+        previous_markets: dict[str, Market],
+    ) -> dict[str, Market]:
+        normalized = []
+        for row in market_rows:
+            market = self._normalize_market(row, previous_markets)
+            if market is not None:
+                normalized.append(market)
+        return self._rank_markets(normalized)
+
+    def _normalize_market(self, row: dict[str, Any], previous_markets: dict[str, Market]) -> Market | None:
+        market_id = str(row.get("id") or row.get("conditionId") or row.get("slug") or "")
+        question = str(row.get("question") or row.get("title") or row.get("slug") or market_id)
+        if not market_id or not question:
+            return None
+        outcomes = [str(item) for item in _json_list(row.get("outcomes"))]
+        prices = [_to_float(item, 0.0) for item in _json_list(row.get("outcomePrices"))]
+        clob_token_ids = [str(item) for item in _json_list(row.get("clobTokenIds"))]
+        yes_index = next((index for index, outcome in enumerate(outcomes) if outcome.lower() == "yes"), 0)
+        no_index = next((index for index, outcome in enumerate(outcomes) if outcome.lower() == "no"), 1)
+        if len(prices) > yes_index and prices[yes_index] > 0:
+            mid_yes = clamp(prices[yes_index], 0.01, 0.99)
+        else:
+            mid_yes = clamp(_to_float(row.get("lastTradePrice") or row.get("lastPrice"), 0.5), 0.01, 0.99)
+        bid_yes = _to_float(row.get("bestBid") or row.get("yesBid"), 0.0)
+        ask_yes = _to_float(row.get("bestAsk") or row.get("yesAsk"), 0.0)
+        if bid_yes <= 0:
+            bid_yes = clamp(mid_yes - 0.01, 0.01, 0.98)
+        if ask_yes <= 0:
+            ask_yes = clamp(mid_yes + 0.01, bid_yes + 0.01, 0.99)
+        if ask_yes <= bid_yes:
+            ask_yes = clamp(bid_yes + 0.01, bid_yes + 0.01, 0.99)
+        mid_yes = clamp((bid_yes + ask_yes) / 2, 0.01, 0.99)
+        ticker = f"POLY-{_slug(market_id).upper()}"
+        previous_market = previous_markets.get(ticker)
+        previous_last = previous_market.last_yes if previous_market else mid_yes
+        last_yes = clamp(_to_float(row.get("lastTradePrice") or row.get("lastPrice"), mid_yes), 0.01, 0.99)
+        close_time = str(row.get("endDateIso") or row.get("endDate") or row.get("end_date") or "")
+        hours_to_close = _hours_until_close(close_time)
+        category = str(row.get("category") or row.get("categorySlug") or "Polymarket")
+        league = _league_from_text(question, category) or category
+        sport = _sport_from_league(league, category)
+        volume = _to_int(row.get("volumeNum") or row.get("volume") or row.get("volume24hr"))
+        volume_24h = _to_int(row.get("volume24hr") or row.get("volume24h") or row.get("volumeNum"), volume)
+        liquidity = _to_int(row.get("liquidityNum") or row.get("liquidity"))
+        spread = ask_yes - bid_yes
+        outcome = outcomes[yes_index] if outcomes and yes_index < len(outcomes) else "Yes"
+        if outcome.lower() == "yes" and len(outcomes) > no_index:
+            outcome = question
+        token_note = f"YES token {clob_token_ids[yes_index]}." if yes_index < len(clob_token_ids) else ""
+        return Market(
+            exchange=self.label,
+            ticker=ticker,
+            title=question,
+            sport=sport,
+            league=league,
+            matchup=question,
+            status="LIVE" if str(row.get("active", "true")).lower() != "false" else "PAUSED",
+            score=outcome,
+            clock=_format_close_label(close_time, "OPEN"),
+            venue="Polymarket",
+            fair_yes=mid_yes,
+            model_yes=mid_yes,
+            bid_yes=clamp(bid_yes, 0.01, 0.98),
+            ask_yes=clamp(ask_yes, bid_yes + 0.01, 0.99),
+            last_yes=last_yes,
+            volatility=clamp(abs(last_yes - previous_last) + spread * 0.5, 0.005, 0.12),
+            liquidity=liquidity,
+            volume=volume,
+            volume_24h=volume_24h,
+            edge_yes=0.0,
+            momentum=round((last_yes - previous_last) * 100, 2),
+            regime="Live Polymarket Gamma",
+            notes=" ".join(
+                bit
+                for bit in [
+                    "Public Polymarket Gamma market feed.",
+                    token_note,
+                    f"Slug: {row.get('slug')}." if row.get("slug") else "",
+                ]
+                if bit
+            ),
+            close_time=close_time,
+            hours_to_close=hours_to_close,
+            resolution_bucket=_resolution_bucket(hours_to_close),
+            priority_score=_market_priority_score(hours_to_close, volume, liquidity, spread),
+            canonical_id=_canonical_id_for_market(question, question, outcome, "POLYMARKET"),
+            outcome=outcome,
+            venue_key="polymarket",
+            arb_group=_slug(question),
+            updated_at=str(row.get("updatedAt") or row.get("updated_at") or now_iso()),
+        )
+
+    def _rank_markets(self, markets: list[Market]) -> dict[str, Market]:
+        ranked = sorted(
+            markets,
+            key=lambda market: (
+                market.priority_score,
+                market.volume,
+                market.volume_24h,
+                market.liquidity,
+            ),
+            reverse=True,
+        )
+        return {market.ticker: market for market in ranked[: self.market_limit]}
+
+    def status(self) -> dict:
+        notes = []
+        if not self.enabled:
+            notes.append("Polymarket adapter is disabled by POLYMARKET_ENABLE=false.")
+        elif self.using_fallback:
+            notes.append("Using read-only Polymarket seed markets until Gamma discovery succeeds.")
+        else:
+            notes.append("Polling public Polymarket Gamma markets for cross-venue discovery.")
+        if self.last_sync_at:
+            notes.append(f"Last successful Polymarket sync: {self.last_sync_at}.")
+        if self.last_sync_error:
+            notes.append(f"Last Polymarket sync error: {self.last_sync_error}")
+        return {
+            "key": self.key,
+            "label": self.label,
+            "role": "read-only second venue scanner",
+            "executionEnabled": False,
+            "dataEnabled": self.enabled,
+            "normalized": True,
+            "state": self.last_sync_mode,
+            "notes": notes,
+            "capabilities": [
+                "gamma_market_discovery",
+                "read_only_prices",
+                "canonical_matching",
+                "arb_hooks",
+                "clob_execution_future",
+            ],
+        }
 
 
 class SecondaryVenueScaffoldAdapter(VenueAdapter):

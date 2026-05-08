@@ -67,6 +67,11 @@ class Market:
     hours_to_close: Optional[float] = None
     resolution_bucket: str = "unknown"
     priority_score: float = 0.0
+    canonical_id: str = ""
+    outcome: str = ""
+    venue_key: str = "kalshi"
+    volume_24h: int = 0
+    arb_group: str = ""
     updated_at: str = field(default_factory=now_iso)
 
     def to_dict(self) -> dict:
@@ -80,8 +85,10 @@ class Market:
             "matchup": self.matchup,
             "status": self.status,
             "score": self.score,
+            "outcome": self.outcome or self.score,
             "clock": self.clock,
             "venue": self.venue,
+            "venueKey": self.venue_key,
             "fairYes": round(self.fair_yes, 4),
             "modelYes": round(self.model_yes, 4),
             "bidYes": round(self.bid_yes, 4),
@@ -97,12 +104,15 @@ class Market:
             "volatility": round(self.volatility, 3),
             "liquidity": self.liquidity,
             "volume": self.volume,
+            "volume24h": self.volume_24h,
             "regime": self.regime,
             "notes": self.notes,
             "closeTime": self.close_time,
             "hoursToClose": None if self.hours_to_close is None else round(self.hours_to_close, 2),
             "resolutionBucket": self.resolution_bucket,
             "priorityScore": round(self.priority_score, 2),
+            "canonicalId": self.canonical_id,
+            "arbGroup": self.arb_group,
             "updatedAt": self.updated_at,
         }
 
